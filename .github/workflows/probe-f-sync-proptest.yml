@@ -29,14 +29,19 @@ jobs:
       - name: The rule, 2000 cases each
         run: |
           mkdir -p out
+          set +e
           PROPTEST_CASES=2000 cargo test --manifest-path "$MANIFEST" > out/main.log 2>&1; echo "exit $?" >> out/main.log
           tail -40 out/main.log
       - name: The probes
+        if: ${{ !cancelled() }}
         run: |
+          set +e
           cargo test --manifest-path "$MANIFEST" -- --ignored --nocapture --test-threads=1 > out/probes.log 2>&1; echo "exit $?" >> out/probes.log
           grep -E "^test |^host |trials|-> copy|panicked|exit " out/probes.log | head -60
       - name: Broken variants
+        if: ${{ !cancelled() }}
         run: |
+          set +e
           for m in kept-branch no-record-adopts unsorted-hash record-insert; do
             python3 -I probe/f-sync-proptest/mutate.py "$m"
             PROPTEST_CASES=500 cargo test --manifest-path "$MANIFEST" > "out/mutant-$m.log" 2>&1; echo "exit $?" >> "out/mutant-$m.log"
