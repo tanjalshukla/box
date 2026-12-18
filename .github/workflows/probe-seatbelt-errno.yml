@@ -1,0 +1,27 @@
+# Probe, never a PR: does a Seatbelt deny with (with errno 2) answer "no such file" on each macOS Box supports?
+name: "Probe: Seatbelt errno"
+on:
+  push:
+    branches: ["probe/seatbelt-errno"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  errno:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Each operation under a plain deny and an errno 2 deny
+        run: |
+          mkdir -p "$RUNNER_TEMP/sbx/scripts"
+          cp probe/seatbelt-errno/ops.py "$RUNNER_TEMP/sbx/scripts/"
+          D=$(cd "$RUNNER_TEMP/sbx" && pwd -P)
+          bash probe/seatbelt-errno/run.sh "$D" | tee "$RUNNER_TEMP/errno.txt"
+          { echo "## ${{ matrix.os }}"; echo '```'; cat "$RUNNER_TEMP/errno.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
