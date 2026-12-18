@@ -1,0 +1,29 @@
+# Probe, never a PR: break the code each gateway end-to-end test checks, and see the test fail.
+name: "Probe: pins for the gateway test refactor"
+on:
+  push:
+    branches: ["probe/pins-gateway-tests"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Pins
+        run: bash probe/pins-gateway/run.sh
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pins-gateway
+          path: ${{ runner.temp }}/pins-gateway
+          retention-days: 7
