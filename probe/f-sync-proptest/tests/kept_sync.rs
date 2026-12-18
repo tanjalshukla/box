@@ -234,7 +234,7 @@ fn toml_text(document: &Value, layout: u8) -> String {
             _ => head.push_str(&format!("{key} = {}\n", toml_inline(inner))),
         }
     }
-    head + &tail
+    head + tail.as_str()
 }
 
 fn text(format: Format, document: &Value, layout: u8) -> String {
