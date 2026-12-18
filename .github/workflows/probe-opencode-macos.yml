@@ -11,7 +11,7 @@ jobs:
   probe:
     # The mutants' branch shows its failures on Linux; macOS runners are scarce.
     if: ${{ github.ref_name != 'probe/b-port-mutants' }}
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 75
     env:
       BOX_TELEMETRY: "0"
