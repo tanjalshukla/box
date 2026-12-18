@@ -3,7 +3,7 @@
 name: "Probe: OpenCode's own server, Linux"
 on:
   push:
-    branches: ["probe/b-port-*"]
+    branches: ["probe/b-port-*", "probe/opencode-integrate"]
   workflow_dispatch:
 permissions:
   contents: read
