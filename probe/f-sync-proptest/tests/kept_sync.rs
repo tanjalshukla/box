@@ -259,6 +259,19 @@ fn parse(format: Format, text: &str) -> Value {
     format.parse(text).expect("a copy that parses")
 }
 
+/// `value` with each table that holds nothing removed, from the leaves up.
+fn without_empty_tables(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(key, inner)| (key, without_empty_tables(inner)))
+                .filter(|(_, inner)| !matches!(inner, Value::Object(map) if map.is_empty()))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 // --- the model ---
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -708,7 +721,16 @@ fn run(fixture: &Fixture, model: &mut Model, ws: Ws) -> Result<(), TestCaseError
         (Some(_), true) => prop_assert_eq!(&copy_now, &copy_before, "a broken copy stays"),
         (Some(copy), false) => {
             let text = copy_now.clone().expect("a copy");
-            prop_assert_eq!(&parse(format, &text), copy, "the copy holds\n{}", text);
+            // toml_edit writes no table for a dotted table that a removal empties (`p.w2 = 1`
+            // without `w2`), and keeps a `[p]` header, so TOML compares without empty tables.
+            let (held, want) = match format {
+                Format::Toml => (
+                    without_empty_tables(parse(format, &text)),
+                    without_empty_tables(copy.clone()),
+                ),
+                Format::Json => (parse(format, &text), copy.clone()),
+            };
+            prop_assert_eq!(&held, &want, "the copy holds\n{}", text);
         }
     }
     let changed = matches!(&modelled, Expect::Lines(lines) if lines.iter().any(|line| {
