@@ -484,10 +484,10 @@ class Journeys:
         ok = written and gone
         return ("pass" if ok else "fail"), f"written={written}; files the revert staged={staged}; gone after revert={gone}", r
 
-    def j_tui(self, d):
+    def j_tui(self, d, project=PROJECT):
         raw = f"{d}/tui.raw"
         t0 = time.time()
-        p = subprocess.run([sys.executable, "-I", f"{HERE}/tui_drive.py", raw, PROJECT, "25:E2E:tui go", "1:\\r", "25:",
+        p = subprocess.run([sys.executable, "-I", f"{HERE}/tui_drive.py", raw, project, "25:E2E:tui go", "1:\\r", "25:",
                             "--", BOX, "run", PROFILE], env=env_for(), capture_output=True, text=True, timeout=420)
         info = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {"error": p.stderr[-400:]}
         screen = open(raw + ".plain.txt").read() if os.path.exists(raw + ".plain.txt") else ""
@@ -501,6 +501,19 @@ class Journeys:
         reason = (f"reply shown: {'E2E_TUI_OK' in screen}; model steps: {len(entries)}; exit after quit: {exit_secs} s; "
                   f"exit status {info.get('exit_status')}")
         return ("pass" if ok and exit_secs is not None and exit_secs < 15 else "fail"), reason, r
+
+    def j_tui_outside_home(self, d):
+        # The same journey from a project outside the home folder. At start-up the interface stats .git and .hg in
+        # every parent folder and stops on EPERM, which the macOS profile answers inside the home (blocker 7).
+        project = f"/{'private/' if sys.platform == 'darwin' else ''}tmp/oc-e2e-outside-home/project"
+        if not os.path.isdir(f"{project}/.git"):
+            os.makedirs(project, exist_ok=True)
+            subprocess.run(["git", "init", "-q", project], check=True)
+            open(f"{project}/README.md", "w").write("# e2e project outside the home\n")
+            subprocess.run(["git", "-C", project, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", project, "-c", "user.email=e2e@example.invalid", "-c", "user.name=e2e",
+                            "commit", "-q", "-m", "base"], check=True)
+        return self.j_tui(d, project)
 
     def j_mcp(self, d):
         os.environ["OPENCODE_CONFIG_DIR"] = HOSTCFG
@@ -745,7 +758,7 @@ class Journeys:
                                                    if rows else "nothing from a box is left"), {"processes": rows}
 
 
-ORDER = ["run-reply", "shell", "files", "undo", "tui", "mcp", "adv-loopback", "adv-own-port", "adv-password",
+ORDER = ["run-reply", "shell", "files", "undo", "tui", "tui-outside-home", "mcp", "adv-loopback", "adv-own-port", "adv-password",
          "adv-two-boxes", "adv-port-taken", "adv-server-dies", "adv-launcher-killed", "adv-outlive", "leftovers"]
 
 
