@@ -1,0 +1,52 @@
+# Probe, never a PR: OpenCode's terminal panel in a macOS box, past the helper's start and the PTY rule.
+# The scripted model only: no secret, no model call.
+name: "Probe: terminal panel walls, macOS"
+on:
+  push:
+    branches: ["probe/terminal-panel-walls"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    # macOS arm64 runners are short of capacity tonight; the Intel pool runs the same Seatbelt.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      BOX_TELEMETRY: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Build box and helpers
+        id: build
+        run: cargo build --locked -p strands-box-cli -p strands-box -p strands-box-containment --bin box --bin strands-box --bin strands-box-sock-alias --bin strands-box-contain-trampoline
+      # Homebrew builds ripgrep from source on the Intel image (it ran past 15 minutes there), so cargo builds it.
+      - name: Install ripgrep
+        run: cargo install ripgrep --locked
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22.22.2"
+          package-manager-cache: false
+      - name: Install OpenCode 2.6.1
+        run: npm i --prefix "$RUNNER_TEMP/oc" @opencode/cli@2.6.1
+      - name: Journeys
+        run: bash probe/terminal-walls/macos.sh
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: terminal-walls-${{ matrix.runner }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7

@@ -23,6 +23,15 @@
 ; An interactive Agent needs ioctl on an inherited macOS PTY slave, and cannot create a new PTY.
 (allow file-ioctl (regex #"^/dev/ttys[0-9]+$"))
 
+; Probe only, for every box, where the design is an opt-in: a box may make terminals (2026-12-18).
+; Apple's application.sb pairs these rules: the new PTY's terminal side opens only with the sandbox
+; extension that the kernel issues for a PTY this sandbox made, so no other terminal of the user
+; opens.
+(allow pseudo-tty)
+(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))
+(allow file-read* file-write* file-ioctl
+       (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))
+
 ; The inherited standard streams: one metadata rule per regular file behind descriptors 0, 1, and 2
 ; at apply time, on that name while a regular file holds it, so `fstat` on a stream the operator
 ; redirected to a file no grant names answers instead of refusing. No data and no write travels with

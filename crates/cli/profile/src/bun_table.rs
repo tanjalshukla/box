@@ -118,6 +118,68 @@ pub fn native_libraries(program: &[u8], system: System, user: u32) -> Result<Vec
     Ok(copies)
 }
 
+/// One packed executable of the table, under its name without Bun's hash, such as `opencode-pty`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Executable {
+    /// The packed file's name, without `/$bunfs/root/` and Bun's `-<hash>.<extension>`.
+    pub name: String,
+    /// Where the executable's bytes lie in the program file.
+    pub bytes: Range<usize>,
+}
+
+/// The executables that the Bun table of `program` packs as plain files, such as a helper that the
+/// program writes out and starts, or why the table is not one that this reader knows.
+pub fn executables(program: &[u8], system: System) -> Result<Vec<Executable>, String> {
+    let (section, machine) = section(program, system)?;
+    let suffix = format!(".{}", system.library_extension());
+    let mut found = Vec::new();
+    for record in records(program, graph(program, section)?)? {
+        if record.loader != LOADER_FILE || record.name.ends_with(suffix.as_bytes()) {
+            continue;
+        }
+        let bytes = &program[record.contents.clone()];
+        if !is_executable(bytes, system, machine) {
+            continue;
+        }
+        let Some(name) = stem(record.name) else {
+            continue;
+        };
+        found.push(Executable {
+            name,
+            bytes: record.contents,
+        });
+    }
+    Ok(found)
+}
+
+/// The name of a packed file without `/$bunfs/root/` and Bun's `-<8 characters>.<extension>`.
+fn stem(name: &[u8]) -> Option<String> {
+    let name = std::str::from_utf8(name.strip_prefix(b"/$bunfs/root/")?).ok()?;
+    let (base, _extension) = name.rsplit_once('.')?;
+    let (stem, hash) = base.rsplit_once('-')?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    (hash.len() == 8 && !stem.is_empty() && stem.chars().all(plain)).then(|| stem.to_string())
+}
+
+/// Whether `bytes` are an executable that `system`'s loader starts for the CPU `machine`.
+fn is_executable(bytes: &[u8], system: System, machine: u32) -> bool {
+    const MH_EXECUTE: u32 = 2;
+    const ET_EXEC: u16 = 2;
+    const ET_DYN: u16 = 3;
+    match system {
+        System::Macos => {
+            u32_at(bytes, 0) == Some(MH_MAGIC_64)
+                && u32_at(bytes, 4) == Some(machine)
+                && u32_at(bytes, 12) == Some(MH_EXECUTE)
+        }
+        System::Linux => {
+            bytes.starts_with(ELF64_LE)
+                && matches!(u16_at(bytes, 16), Some(ET_EXEC | ET_DYN))
+                && u16_at(bytes, 18).map(u32::from) == Some(machine)
+        }
+    }
+}
+
 /// The file range of the section that holds Bun's graph in `program`, as Bun writes it for
 /// `system`, and the program's CPU: its Mach-O CPU type or its ELF machine.
 fn section(program: &[u8], system: System) -> Result<(Range<usize>, u32), String> {

@@ -20,6 +20,13 @@ const COPY_MODE: u32 = if cfg!(target_os = "linux") {
     0o400
 };
 
+/// The mode of a packed helper's copy, which the agent starts.
+const HELPER_MODE: u32 = 0o500;
+
+/// Probe only: the packed helpers whose copy the agent's program finds through a variable, as
+/// `opencode-pty` through `OPENCODE_PTY_BIN` (OpenCode `core/src/persistent-pty/binary.bun.ts`).
+const HELPER_VARIABLES: &[(&str, &str)] = &[("opencode-pty", "OPENCODE_PTY_BIN")];
+
 /// One run's code folder, and the copies that fill it.
 pub struct CodeFolder {
     /// The runtime that `[code]` names.
@@ -32,6 +39,8 @@ pub struct CodeFolder {
     base: PathBuf,
     /// Each copy: the name that the runtime looks for, and the library's bytes.
     copies: Vec<(String, Vec<u8>)>,
+    /// Each packed helper that a variable names: its name, and its bytes.
+    helpers: Vec<(String, Vec<u8>)>,
 }
 
 impl CodeFolder {
@@ -56,14 +65,27 @@ impl CodeFolder {
         } else {
             nix::unistd::geteuid().as_raw()
         };
-        let libraries = match runtime {
-            CodeRuntime::Bun => bun_table::native_libraries(&bytes, System::host(), user),
-        }
-        .map_err(|reason| Error::CodeTable {
+        let table_error = |reason| Error::CodeTable {
             program: program.to_path_buf(),
             runtime: runtime.name(),
             reason,
-        })?;
+        };
+        let libraries = match runtime {
+            CodeRuntime::Bun => bun_table::native_libraries(&bytes, System::host(), user),
+        }
+        .map_err(table_error)?;
+        let helpers = match runtime {
+            CodeRuntime::Bun => bun_table::executables(&bytes, System::host()),
+        }
+        .map_err(table_error)?
+        .into_iter()
+        .filter(|helper| {
+            HELPER_VARIABLES
+                .iter()
+                .any(|(name, _)| *name == helper.name)
+        })
+        .map(|helper| (helper.name, bytes[helper.bytes].to_vec()))
+        .collect();
         Ok(Self {
             runtime,
             program: program.to_path_buf(),
@@ -73,6 +95,7 @@ impl CodeFolder {
                 .into_iter()
                 .map(|library| (library.name, bytes[library.bytes].to_vec()))
                 .collect(),
+            helpers,
         })
     }
 
@@ -111,6 +134,26 @@ impl CodeFolder {
                     .map(|(name, _)| self.folder.join(name).display().to_string()),
             );
         }
+        for (name, _) in &self.helpers {
+            let Some((_, helper_variable)) = HELPER_VARIABLES
+                .iter()
+                .find(|(known, _)| *known == name.as_str())
+            else {
+                continue;
+            };
+            if resolved.agent.env.contains_key(*helper_variable) {
+                return Err(format!(
+                    "the agent's code folder holds {name}, which {helper_variable} names, so the \
+                     agent's environment cannot set {helper_variable} too; remove it"
+                ));
+            }
+            let copy = self.folder.join(name).display().to_string();
+            resolved
+                .agent
+                .env
+                .insert((*helper_variable).to_string(), copy.clone());
+            resolved.agent.filesystem.exec.push(copy);
+        }
         Ok(())
     }
 
@@ -128,7 +171,15 @@ impl CodeFolder {
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in(code)
             .map_err(|source| io_error("create a folder in", code, source))?;
-        for (name, bytes) in &self.copies {
+        let copies = self
+            .copies
+            .iter()
+            .map(|(name, bytes)| (name, bytes, COPY_MODE));
+        let helpers = self
+            .helpers
+            .iter()
+            .map(|(name, bytes)| (name, bytes, HELPER_MODE));
+        for (name, bytes, mode) in copies.chain(helpers) {
             let path = staged.path().join(name);
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
@@ -138,7 +189,7 @@ impl CodeFolder {
                 .map_err(|source| io_error("write", &path, source))?;
             file.write_all(bytes)
                 .map_err(|source| io_error("write", &path, source))?;
-            file.set_permissions(std::fs::Permissions::from_mode(COPY_MODE))
+            file.set_permissions(std::fs::Permissions::from_mode(mode))
                 .map_err(|source| io_error("protect", &path, source))?;
         }
         let moved = move_new_at(
@@ -156,7 +207,7 @@ impl CodeFolder {
             return self.check().map(|()| None);
         }
         let _ = staged.keep();
-        Ok(Some(self.copies.len()))
+        Ok(Some(self.copies.len() + self.helpers.len()))
     }
 
     /// Refuse a folder that is not a real folder holding exactly the copies, each a regular file
@@ -182,7 +233,12 @@ impl CodeFolder {
             })
             .map_err(|source| io_error("read", &self.folder, source))?;
         found.sort();
-        let mut expected: Vec<&str> = self.copies.iter().map(|(name, _)| name.as_str()).collect();
+        let mut expected: Vec<&str> = self
+            .copies
+            .iter()
+            .chain(&self.helpers)
+            .map(|(name, _)| name.as_str())
+            .collect();
         expected.sort_unstable();
         if found != expected {
             return Err(changed(format!(
@@ -190,7 +246,15 @@ impl CodeFolder {
             )));
         }
         let user = nix::unistd::geteuid().as_raw();
-        for (name, bytes) in &self.copies {
+        let copies = self
+            .copies
+            .iter()
+            .map(|(name, bytes)| (name, bytes, COPY_MODE));
+        let helpers = self
+            .helpers
+            .iter()
+            .map(|(name, bytes)| (name, bytes, HELPER_MODE));
+        for (name, bytes, mode) in copies.chain(helpers) {
             let path = self.folder.join(name);
             let mut held = Vec::new();
             let same = std::fs::OpenOptions::new()
@@ -202,7 +266,7 @@ impl CodeFolder {
                     let kept = metadata.is_file()
                         && metadata.nlink() == 1
                         && metadata.uid() == user
-                        && metadata.mode() & 0o7777 == COPY_MODE
+                        && metadata.mode() & 0o7777 == mode
                         && metadata.len() == bytes.len() as u64;
                     if kept {
                         file.take(bytes.len() as u64 + 1).read_to_end(&mut held)?;
