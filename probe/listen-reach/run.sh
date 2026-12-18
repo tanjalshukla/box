@@ -7,7 +7,7 @@ iface=$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')
 v4=$(ipconfig getifaddr "$iface" 2>/dev/null || true)
 v6=$(ifconfig "$iface" 2>/dev/null | awk '/inet6 / && $2 !~ /^fe80/ {print $2; exit}')
 echo "macOS $(sw_vers -productVersion) $(uname -m), python $(python3 -I -c 'import platform; print(platform.python_version())')"
-echo "default interface $iface: IPv4 ${v4:+yes}${v4:-no}, global IPv6 ${v6:+yes}${v6:-no}"
+echo "default interface $iface: IPv4 $([ -n "$v4" ] && echo yes || echo no), global IPv6 $([ -n "$v6" ] && echo yes || echo no)"
 /usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate
 echo
 
@@ -61,3 +61,6 @@ if [ -n "$v6" ]; then
   reach both :: "$v6"
   reach both "$v6" "$v6"
 fi
+
+echo "guard design: the box opens the listener and holds the rest of P"
+python3 -I "$here/guard.py" "${v4:-}" 2>&1 | label
