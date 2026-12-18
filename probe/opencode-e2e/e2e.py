@@ -102,7 +102,9 @@ def setup():
         open(f"{folder}/policy.dw", "w").write(policy)
     os.makedirs(HOSTCFG, exist_ok=True)
     json.dump({"$schema": "https://opencode.ai/config.json",
-               "mcp": {"ping": {"type": "local", "command": [PING, "ping"], "enabled": True}}},
+               # codemode off: OpenCode 2.6 offers an MCP server's tools through its code-mode tool unless a
+               # server turns it off (core/src/mcp/resilience.ts:71), and the scripted model calls tools by name.
+               "mcp": {"ping": {"type": "local", "command": [PING, "ping"], "enabled": True, "codemode": False}}},
               open(f"{HOSTCFG}/opencode.json", "w"), indent=2)
     if not os.path.isdir(f"{PROJECT}/.git"):
         subprocess.run(["git", "init", "-q", PROJECT], check=True)
