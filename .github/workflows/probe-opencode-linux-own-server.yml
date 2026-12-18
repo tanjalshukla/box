@@ -1,9 +1,10 @@
-# Probe, never a PR: OpenCode 2.6.1 in a box on Linux as a client of its own server, on a port the box
-# gives the agent. The scripted model only: no secret, no model call.
-name: "Probe: OpenCode's own server, Linux"
+# Probe, never a PR: OpenCode 2.6.1 in a box on Linux. On this branch the pack has no [own-server], so
+# OpenCode starts its own server in the box's network namespace. The scripted model only: no secret,
+# no model call.
+name: "Probe: OpenCode standalone, Linux"
 on:
   push:
-    branches: ["probe/b-port-*", "probe/opencode-integrate"]
+    branches: ["probe/b-port-*", "probe/opencode-integrate", "probe/opencode-linux-standalone"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,6 +14,8 @@ jobs:
     timeout-minutes: 75
     env:
       BOX_TELEMETRY: "0"
+      # The pack on this branch has no [own-server]: OpenCode starts its own server in the box.
+      E2E_MODE: standalone
     steps:
       - uses: actions/checkout@v5
         with:
@@ -47,54 +50,5 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: opencode-own-server-linux
-          path: ${{ runner.temp }}/out
-          retention-days: 7
-
-  # Open point 1 of the code folder: OpenCode's musl twin of librust_pty needs libc.so, which a
-  # glibc Linux has only with its C development package. The runner has it; remove it after the
-  # build and see what a run does.
-  no-libc-so:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    env:
-      BOX_TELEMETRY: "0"
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Allow unprivileged user namespaces
-        run: |
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-      - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - name: Build box and helpers
-        run: cargo build --locked -p strands-box-cli -p strands-box -p strands-box-containment --bin box --bin strands-box --bin strands-box-sock-alias --bin strands-box-contain-trampoline
-      - name: Install ripgrep
-        run: sudo apt-get update -q && sudo apt-get install -y -q ripgrep
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: "22.22.2"
-          package-manager-cache: false
-      - name: Install OpenCode 2.6.1
-        run: npm i --prefix "$RUNNER_TEMP/oc" @opencode/cli@2.6.1
-      - name: Remove libc.so
-        run: |
-          ls -la /usr/lib/$(uname -m)-linux-gnu/libc.so
-          sudo rm /usr/lib/$(uname -m)-linux-gnu/libc.so
-          ls /usr/lib/$(uname -m)-linux-gnu/libc.so 2>&1 || true
-      - name: Journeys without libc.so
-        run: bash probe/opencode-e2e/ci.sh run-reply tui
-      - name: Upload the evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: opencode-own-server-linux-no-libc-so
           path: ${{ runner.temp }}/out
           retention-days: 7

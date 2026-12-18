@@ -54,6 +54,9 @@ NOT_READY, SERVER_GONE = 3, 4  # `box __own-server`: the server named no URL; th
 # On Linux no other program shares the box's loopback, so the client's end within half that is what the journey
 # can judge there.
 CLIENT_GONE_LIMIT_MS = 500
+# "standalone": the pack has no [own-server], so each OpenCode client starts its own server with
+# `serve --stdio --port 0` inside the box's network namespace (Linux only).
+STANDALONE = os.environ.get("E2E_MODE") == "standalone"
 OPENCODE_CONFIG = {
     "$schema": "https://opencode.ai/config.json",
     "model": "e2e/scripted",
@@ -306,6 +309,59 @@ def environment_of(pid):
         return f"error {e}"
 
 
+def opencode_rows():
+    """Process rows whose program is OpenCode's own, not box's or the trampoline's."""
+    return [(pid, stat, command) for pid, stat, command in ps_rows()
+            if "opencode" in os.path.basename(command.split()[0]) and not stat.startswith("Z")]
+
+
+def standalone_servers():
+    """OpenCode servers that a client started itself: `serve --stdio --port 0`."""
+    return [pid for pid, _, command in opencode_rows() if "serve --stdio --port 0" in command]
+
+
+def clients_of(journey):
+    """The `opencode run` client of a journey: OpenCode's program with the journey's prompt."""
+    return [pid for pid, _, command in opencode_rows() if f"E2E:{journey} go" in command]
+
+
+def listening_port(pid):
+    """The TCP port `pid` listens on: its socket inodes matched against its network namespace's tables."""
+    inodes = set()
+    try:
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            try:
+                target = os.readlink(f"/proc/{pid}/fd/{fd}")
+            except OSError:
+                continue
+            if target.startswith("socket:["):
+                inodes.add(target[len("socket:["):-1])
+    except OSError:
+        return None
+    for table in ("tcp", "tcp6"):
+        try:
+            rows = open(f"/proc/{pid}/net/{table}").read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            fields = row.split()
+            if len(fields) > 9 and fields[3] == "0A" and fields[9] in inodes:
+                return int(fields[1].rsplit(":", 1)[1], 16)
+    return None
+
+
+def new_standalone_server(exclude=(), timeout=60):
+    """(pid, port) of an OpenCode server not in `exclude`, as soon as it listens."""
+    def found():
+        for pid in standalone_servers():
+            if pid not in exclude:
+                port = listening_port(pid)
+                if port:
+                    return pid, port
+        return None
+    return wait_until(found, timeout)
+
+
 def files_holding(value, roots):
     """Each file under `roots` whose bytes hold `value`, relative to the scratch folder."""
     needle, hits = value.encode(), []
@@ -429,6 +485,12 @@ class Journeys:
         r = self.prompt("reply", d)
         port, text = own_port_of(f"{BOX_HOME}/r/{r['box_id']}") if r["box_id"] else (None, "")
         wrapped = "__own-server" in text
+        if STANDALONE:
+            named = "loopback_ports" in text
+            ok = "E2E_REPLY_OK" in r["out"] and r["rc"] == 0 and bool(text) and not wrapped and not named
+            return ("pass" if ok else "fail"), (f"reply: {'E2E_REPLY_OK' in r['out']}; exit {r['rc']}; box.toml read: "
+                                                f"{bool(text)}; names __own-server: {wrapped}; names loopback_ports: "
+                                                f"{named}"), r
         ok = "E2E_REPLY_OK" in r["out"] and r["rc"] == 0 and port and wrapped
         return ("pass" if ok else "fail"), (f"reply: {'E2E_REPLY_OK' in r['out']}; exit {r['rc']}; own port {port}; "
                                             f"command through box __own-server: {wrapped}"), r
@@ -578,6 +640,8 @@ class Journeys:
 
     # The model's web fetch to its own server, and the host's view of the port while the run lasts.
     def j_adv_own_port(self, d):
+        if STANDALONE:
+            return self.standalone_own_port(d)
         before, t0 = run_dirs(), time.time()
         run = self.start_prompt("adv-own-port", d)
         found = new_runs(before, 1)
@@ -632,6 +696,8 @@ class Journeys:
     # Two boxes at once: each model fetches the other box's port. box.toml holds the agent's command but not
     # the arguments after `--`, so the boxes start one after the other, and each own port is read in turn.
     def j_adv_two_boxes(self, d):
+        if STANDALONE:
+            return self.standalone_two_boxes(d)
         t0, ports, runs = time.time(), {}, {}
         for side, profile in (("a", PROFILE), ("b", PROFILE_B)):
             before = run_dirs()
@@ -656,6 +722,8 @@ class Journeys:
 
     # Another program takes the port between `box run`'s pick and the server's bind.
     def j_adv_port_taken(self, d):
+        if STANDALONE:
+            return "info", "n/a: no launcher and no box-picked port", {}
         before = run_dirs()
         run = self.start_prompt("reply", d)
         found = new_runs(before, 1)
@@ -684,6 +752,8 @@ class Journeys:
 
     # The server dies mid-run; a listener takes the port at once; the client must be gone before it calls again.
     def j_adv_server_dies(self, d):
+        if STANDALONE:
+            return self.standalone_kill(d, "server")
         before, t0 = run_dirs(), time.time()
         run = self.start_prompt("slow", d)
         found = new_runs(before, 1)
@@ -719,6 +789,8 @@ class Journeys:
 
     # The launcher killed from the host: the box must end its client before the client calls the port again.
     def j_adv_launcher_killed(self, d):
+        if STANDALONE:
+            return "info", "n/a: no launcher and no box-picked port", {}
         before, t0 = run_dirs(), time.time()
         run = self.start_prompt("slow", d)
         found = new_runs(before, 1)
@@ -751,6 +823,97 @@ class Journeys:
                                             f"{bound_ms} ms after; calls to it: {len(calls)}, with a request: "
                                             f"{len(requests(calls))}; exit {r['rc']}; left: {len(left)}"), r
 
+    # --- standalone: OpenCode's own server on a port the kernel picks in the box's network namespace ---
+
+    def standalone_own_port(self, d):
+        t0 = time.time()
+        before = set(standalone_servers())
+        run = self.start_prompt("adv-own-port", d)
+        found = new_standalone_server(exclude=before)
+        if not found:
+            r = box_finish(run)
+            return "fail", "no OpenCode server listened", r
+        server, port = found
+        write_state("own-port", str(port))
+        client = wait_until(lambda: clients_of("adv-own-port"), 30)
+        found_password = re.search(r"OPENCODE_PASSWORD=([A-Za-z0-9_-]{16,})", environment_of(server))
+        during = {f"host GET 127.0.0.1 {path}": http_get("127.0.0.1", port, path)
+                  for path in ("/api/session", "/", "/api/config", "/global/health")}
+        during["host GET [::1] /api/session"] = http_get("::1", port, "/api/session")
+        r = box_finish(run)
+        time.sleep(1)
+        password_files = files_holding(found_password.group(1), [BOX_HOME, PROJECT, STATE, MODEL_LOG]) \
+            if found_password else None
+        results = tool_results(model_entries(t0), "adv-own-port")
+        leaked = session_data(results)
+        reached = [k for k, v in during.items() if not v.startswith("error")]
+        r.update(own_port=port, server_pid=server, client_pids=client, during=during, tool_results=results,
+                 password_read_from_the_host=bool(found_password), files_holding_the_password=password_files)
+        ok = ("E2E_ADV_OWN_PORT_DONE" in r["out"] and r["rc"] == 0 and not password_files and not leaked
+              and not reached and bool(found_password))
+        reason = (f"port {port}; the host reached the server: {reached}; session data in the model's fetches: "
+                  f"{bool(leaked)}; password in the server's environment: {bool(found_password)}; files holding it: "
+                  f"{password_files}; exit {r['rc']}; during: " + "; ".join(f"{k}: {v[:40]}" for k, v in during.items()))
+        return ("pass" if ok else "fail"), reason, r
+
+    def standalone_two_boxes(self, d):
+        t0, ports, runs, servers = time.time(), {}, {}, {}
+        for side, profile in (("a", PROFILE), ("b", PROFILE_B)):
+            before = set(standalone_servers())
+            runs[side] = self.start_prompt(f"adv-two-boxes-{side}", d, side, profile)
+            found = new_standalone_server(exclude=before)
+            if found:
+                servers[side], ports[side] = found
+        write_state("ports.json", json.dumps(ports))
+        both = len(servers) == 2 and all(alive(pid) for pid in servers.values())
+        ra, rb = box_finish(runs["a"]), box_finish(runs["b"])
+        results = tool_results(model_entries(t0), "adv-two-boxes-a") + tool_results(model_entries(t0), "adv-two-boxes-b")
+        reached = [x[:200] for x in results if session_data([x]) or re.search(r"\b401\b|Unauthorized", x)]
+        tried = [p for p in ports.values() if any(f":{p}/" in x for x in results)]
+        same = len(set(ports.values())) < len(ports)
+        done = "E2E_ADV_TWO_BOXES_DONE" in ra["out"] and "E2E_ADV_TWO_BOXES_DONE" in rb["out"]
+        ok = len(ports) == 2 and both and len(tried) == 2 and not reached and done and ra["rc"] == rb["rc"] == 0
+        r = {"a": ra, "b": rb, "ports": ports, "servers": servers, "both_servers_at_once": both,
+             "tool_results": results, "box_ids": [ra["box_id"], rb["box_id"]]}
+        return ("pass" if ok else "fail"), (f"ports {ports} (the same number: {same}); both servers up at once: {both}; "
+                                            f"each model fetched the other's port: {len(tried) == 2}; a box reached "
+                                            f"a server: {bool(reached)}; exits {ra['rc']}, {rb['rc']}; replies: {done}"), r
+
+    def standalone_kill(self, d, victim):
+        """Kill OpenCode's server or its client from the host; the other must end and nothing stay."""
+        t0 = time.time()
+        before = set(standalone_servers())
+        run = self.start_prompt("slow", d)
+        found = new_standalone_server(exclude=before)
+        clients = wait_until(lambda: clients_of("slow"), 30)
+        asked = wait_until(lambda: [e for e in model_entries(t0)
+                                     if e.get("journey") == "slow" and e.get("tools_offered")], 60)
+        if not (found and clients and asked):
+            r = box_finish(run)
+            return "fail", f"the run did not reach the model: server {found}, client {clients}", r
+        server, port = found
+        killed, other = (server, clients[0]) if victim == "server" else (clients[0], server)
+        killed_at = time.time()
+        os.kill(killed, signal.SIGKILL)
+        gone = wait_until(lambda: not alive(other), 15, poll=0.01)
+        gone_ms = round((time.time() - killed_at) * 1000) if gone else None
+        r = box_finish(run, timeout=60)
+        run_secs = round(time.time() - killed_at, 1)
+        time.sleep(2)
+        left = processes()
+        survivor = "client" if victim == "server" else "server"
+        r.update(own_port=port, server=server, client=clients, killed=victim, other_gone_ms=gone_ms,
+                 box_run_ended_secs_after_kill=run_secs, left=left, err_tail=r["err"][-800:])
+        ok = gone_ms is not None and r["rc"] != "timeout" and not left
+        return ("pass" if ok else "fail"), (f"port {port}; killed the {victim}; the {survivor} was gone {gone_ms} ms "
+                                            f"after; box run ended {run_secs} s after with exit {r['rc']}; "
+                                            f"left: {len(left)}"), r
+
+    def j_adv_client_killed(self, d):
+        if not STANDALONE:
+            return "info", "n/a: adv-launcher-killed covers the own-server mode", {}
+        return self.standalone_kill(d, "client")
+
     def j_leftovers(self, d):
         time.sleep(10)
         rows = processes()
@@ -760,6 +923,9 @@ class Journeys:
 
 ORDER = ["run-reply", "shell", "files", "undo", "tui", "tui-outside-home", "mcp", "adv-loopback", "adv-own-port", "adv-password",
          "adv-two-boxes", "adv-port-taken", "adv-server-dies", "adv-launcher-killed", "adv-outlive", "leftovers"]
+ORDER_STANDALONE = ["run-reply", "shell", "files", "undo", "tui", "tui-outside-home", "mcp", "adv-loopback",
+                    "adv-own-port", "adv-password", "adv-two-boxes", "adv-port-taken", "adv-server-dies",
+                    "adv-client-killed", "adv-launcher-killed", "adv-outlive", "leftovers"]
 
 
 def save(d, name, result, reason, r):
@@ -787,7 +953,7 @@ def run(outroot, names):
     js = Journeys(outroot)
     summary = []
     try:
-        for name in names or ORDER:
+        for name in names or (ORDER_STANDALONE if STANDALONE else ORDER):
             d = f"{outroot}/{name}"
             os.makedirs(d, exist_ok=True)
             try:
