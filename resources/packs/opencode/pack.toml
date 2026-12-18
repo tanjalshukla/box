@@ -1,0 +1,68 @@
+# Draft: OpenCode (https://opencode.ai) in a box. Tested with @opencode/cli 2.6.1 from npm.
+[pack]
+name = "@box/opencode"
+version = 1
+kind = "agent"
+extend = ["@box/base"]
+include = ["@box/rg", "@box/git"]
+
+[run]
+command = [
+    "${{ inputs.opencode.path }}",
+    { slot = "agent-args" },
+]
+
+[inputs.opencode.path]
+description = "The OpenCode program."
+type = "program"
+program = "opencode"
+search = [{ env = "PATH" }]
+installation = ["npm"]
+
+# Every OpenCode 2.x mode is a client of OpenCode's own server, a second opencode process, which
+# it reaches over HTTP on 127.0.0.1. A Mac has one loopback for every process, so box picks a free
+# port for each run, gives the agent that one port, and starts `opencode serve --stdio --port <port>`
+# first. The client (`opencode --server http://127.0.0.1:<port> ...`) starts once the server names
+# that URL, and the two end together. Both get a new password for each run, in
+# OPENCODE_PASSWORD; the server refuses `/api` without it.
+[own-server]
+arguments = ["serve", "--stdio"]
+port-flag = "--port"
+ready-key = "url"
+client-flag = "--server"
+password-variable = "OPENCODE_PASSWORD"
+
+# OpenCode keeps config, data (sessions, sqlite db, logs), cache (bin/, node_modules) and state in
+# the four XDG folders; even `--version` creates them.
+[storage]
+directories = ["home", "config", "data", "cache", "state", "tmp"]
+
+[env]
+XDG_CONFIG_HOME = "${{ storage.config }}"
+XDG_DATA_HOME = "${{ storage.data }}"
+XDG_CACHE_HOME = "${{ storage.cache }}"
+XDG_STATE_HOME = "${{ storage.state }}"
+TMPDIR = "${{ storage.tmp }}"
+SHELL = "${{ box }}/bin/bash"
+PATH = "${{ tool.rg.root }}:${{ tool.git.root }}:/usr/bin:/bin"
+OPENCODE_DISABLE_AUTOUPDATE = "1"
+# No fetch of the model list from models.opencode.ai; the binary carries a snapshot.
+OPENCODE_DISABLE_MODELS_FETCH = "1"
+# Machines run the model's shell and file tools on other computers, outside the box. Release builds
+# keep them off, and this wins over a config file that turns them on.
+OPENCODE_FLAGS = "-machines"
+# OpenCode stops on EPERM from access(~/.opencode); macOS refuses a lookup of a missing path that no
+# grant covers (#372), and box refuses a grant on a missing path. Global.Path.home reads this
+# variable before os.homedir(); it is a test hook in OpenCode, not a documented setting.
+OPENCODE_TEST_HOME = "${{ storage.home }}"
+# Undo's snapshots run git directly, and git stops on EPERM from a config file the box does not
+# grant: the system's gitconfig, then ~/.gitconfig. Without these, undo restores no files.
+GIT_CONFIG_NOSYSTEM = "1"
+HOME = "${{ storage.home }}"
+
+# OpenCode's grep and glob tools start rg themselves, found on PATH, else downloaded into
+# cache/opencode/bin, which the box neither extracts (no tar) nor runs (a writable folder).
+# @box/rg makes rg a Shell tool only, so the agent needs its own exec of the host's rg.
+[filesystem]
+read = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
+exec = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
