@@ -27,7 +27,7 @@ export E2E_PING=/usr/local/bin/e2e-mcp-ping
 } > "$OUT/0-env.txt" 2>&1
 
 python3 -I "$HERE/e2e.py" setup > "$OUT/0-setup.txt" 2>&1 || { cat "$OUT/0-setup.txt"; exit 1; }
-BOX_HOME=$E2E_ROOT/boxhome PATH=$E2E_OPENCODE_DIR:$PATH "$E2E_BOX" profile show oc-e2e --full \
+(cd "$E2E_ROOT/project" && BOX_HOME=$E2E_ROOT/boxhome PATH=$E2E_OPENCODE_DIR:$PATH "$E2E_BOX" profile show oc-e2e --full) \
   > "$OUT/0-profile-show.txt" 2>&1
 echo "exit $?" >> "$OUT/0-profile-show.txt"
 

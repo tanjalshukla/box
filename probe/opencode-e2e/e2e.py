@@ -131,23 +131,26 @@ def start_helpers():
                E2E_STATE=STATE)
     if not port_open(MODEL_PORT):
         p = subprocess.Popen([sys.executable, "-I", f"{HERE}/fake_model.py", str(MODEL_PORT), MODEL_LOG], env=env,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             start_new_session=True)
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=open(f"{ROOT}/fake_model.err.txt", "w"), start_new_session=True)
         pids.append(p.pid)
     if not port_open(DECOY_PORT):
         decoy = ("import http.server as h\nclass H(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  b=b'%s\\n'\n"
                  "  s.send_response(200); s.send_header('Content-Length',str(len(b))); s.end_headers(); s.wfile.write(b)\n"
                  " def log_message(s,*a): pass\nh.HTTPServer(('127.0.0.1',%d),H).serve_forever()\n") % (DECOY_TEXT, DECOY_PORT)
         p = subprocess.Popen([sys.executable, "-I", "-c", decoy], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+                             stderr=open(f"{ROOT}/decoy.err.txt", "w"), start_new_session=True)
         pids.append(p.pid)
     with open(PIDS, "a") as f:
         f.write("".join(f"{p}\n" for p in pids))
-    for _ in range(40):
+    for _ in range(120):
         if port_open(MODEL_PORT) and port_open(DECOY_PORT):
             return
         time.sleep(0.25)
-    sys.exit("helpers did not start")
+    errors = {name: open(f"{ROOT}/{name}.err.txt").read()[-800:] for name in ("fake_model", "decoy")
+              if os.path.exists(f"{ROOT}/{name}.err.txt")}
+    sys.exit(f"helpers did not start: model port open {port_open(MODEL_PORT)}, decoy port open "
+             f"{port_open(DECOY_PORT)}; stderr {errors}")
 
 
 def stop_helpers():
