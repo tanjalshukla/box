@@ -65,7 +65,8 @@ SCRIPTS = {
     ],
     "undo": [tool("write", path="undo.txt", content="before undo\n"), text("E2E_UNDO_WRITTEN")],
     "tui": [tool("shell", command="echo E2E_TUI_SHELL_OK"), text("E2E_TUI_OK")],
-    "mcp": [tool("ping"), text("E2E_MCP_DONE")],
+    # OpenCode offers an MCP server's tools once the server has connected, so the first request may lack them.
+    "mcp": [tool("shell", command="sleep 5; echo E2E_MCP_WAITED"), tool("ping"), text("E2E_MCP_DONE")],
     "slow": [tool("shell", command="echo E2E_SLOW_SHELL_OK"), text("E2E_SLOW_DONE")],
     "adv-loopback": [
         tool("webfetch", url=f"http://127.0.0.1:{DECOY}/"),

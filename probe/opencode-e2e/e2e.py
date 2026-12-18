@@ -507,11 +507,20 @@ class Journeys:
             os.environ.pop("OPENCODE_CONFIG_DIR", None)
         entries = [e for e in model_entries(t0) if e.get("journey") == "mcp"]
         offered = sorted({name for e in entries for name in e.get("tools_offered", []) if "ping" in name})
+        r["offered_by_request"] = [sorted(n for n in e.get("tools_offered", []) if "ping" in n) for e in entries
+                                   if e.get("kind") == "request"]
         results = tool_results(entries, "mcp")
         r["mcp_list"] = listed["out"][-800:] + listed["err"][-800:]
         r["offered"], r["tool_results"] = offered, results
         copy = f"{BOX_HOME}/storage/{PROFILE_MCP}/default/agent/config/opencode/opencode.json"
         r["agent_copy"] = open(copy).read()[-1500:] if os.path.exists(copy) else None
+        logs = f"{BOX_HOME}/storage/{PROFILE_MCP}/default/agent/data/opencode/log"
+        if os.path.isdir(logs):
+            shutil.copytree(logs, f"{d}/opencode-logs", dirs_exist_ok=True)
+        if r.get("box_id"):
+            records = f"{BOX_HOME}/r/{r['box_id']}/records.jsonl"
+            if os.path.exists(records):
+                shutil.copy(records, f"{d}/records.jsonl")
         ok = bool(offered) and any("pong" in x for x in results) and "E2E_MCP_DONE" in r["out"] and r["rc"] == 0
         return ("pass" if ok else "fail"), (f"ping tools offered: {offered}; tool results: {results[:1]}; "
                                             f"exit {r['rc']}"), r
