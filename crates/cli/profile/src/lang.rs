@@ -3862,6 +3862,7 @@ fn check_mcp_rows(table: &toml::Table) -> Result<(), String> {
 struct McpRow<'a> {
     file: String,
     kind: mcp::Format,
+    reader: mcp::Reader,
     keys: Vec<String>,
     env_var_locations: BTreeMap<String, mcp::Role>,
     env_var_syntax: Option<mcp::Syntax>,
@@ -3869,8 +3870,18 @@ struct McpRow<'a> {
     when: Option<&'a toml::Value>,
 }
 
-/// One `[[mcp-servers]]` row: its `file`, its `kind`, its `key` list, its `env-var-locations`, its
-/// `env-var-syntax`, and its `when`.
+/// The keys of a `[[mcp-servers]]` row that its `format` sets in place of the row.
+const FORMAT_SETS: &[&str] = &[
+    "kind",
+    "key",
+    "env-var-locations",
+    "env-var-syntax",
+    "command-prefix",
+    "target-key",
+];
+
+/// One `[[mcp-servers]]` row: its `file`, its `format`, or its `kind`, `key` list,
+/// `env-var-locations`, and `env-var-syntax`, and its `target` and `when`.
 fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
     let row = row
         .as_table()
@@ -3879,6 +3890,7 @@ fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
         !matches!(
             key.as_str(),
             "file"
+                | "format"
                 | "kind"
                 | "key"
                 | "env-var-locations"
@@ -3890,10 +3902,37 @@ fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
         )
     }) {
         return Err(format!(
-            "`{at}` holds the unknown key `{key}`; a row holds `file`, `kind`, `key`, \
+            "`{at}` holds the unknown key `{key}`; a row holds `file`, `format`, `kind`, `key`, \
              `env-var-locations`, `env-var-syntax`, `command-prefix`, `target`, `target-key`, \
              and `when`"
         ));
+    }
+    if let Some(name) = string_field(row, "format", at)? {
+        let reader = mcp::Reader::named(&name).ok_or_else(|| {
+            format!(
+                "`{at} format = {name:?}` names no format; known: {}",
+                mcp::Reader::NAMES
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+        if let Some(key) = FORMAT_SETS.iter().find(|key| row.contains_key(**key)) {
+            return Err(format!(
+                "`{at}` sets `{key}`, which `format = {name:?}` sets itself; remove `{key}`"
+            ));
+        }
+        return Ok(McpRow {
+            file: string_field(row, "file", at)?.ok_or_else(|| format!("`{at}` needs `file`"))?,
+            kind: mcp::Format::Json,
+            reader,
+            keys: Vec::new(),
+            env_var_locations: reader.roles(),
+            env_var_syntax: reader.syntax(),
+            target: string_field(row, "target", at)?.map(|path| (path, reader.target_key())),
+            when: row.get("when"),
+        });
     }
     let forms = match row.get("env-var-syntax") {
         None => None,
@@ -4021,6 +4060,7 @@ fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
         target,
         file,
         kind,
+        reader: mcp::Reader::Generic,
         keys,
         env_var_locations,
         env_var_syntax,
@@ -5886,6 +5926,7 @@ impl<S: Sources> Resolver<'_, S> {
                     active,
                     file: PathBuf::new(),
                     kind: written.kind,
+                    reader: written.reader,
                     key: Vec::new(),
                     env_var_locations: written.env_var_locations,
                     env_var_syntax: written.env_var_syntax,
@@ -5910,6 +5951,7 @@ impl<S: Sources> Resolver<'_, S> {
                 active,
                 file,
                 kind: written.kind,
+                reader: written.reader,
                 key: keys,
                 env_var_locations: written.env_var_locations,
                 env_var_syntax: written.env_var_syntax,
