@@ -21,8 +21,11 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
+      # The workspace's lock, so each crate the harness shares with Box is the version Box builds.
       - name: Build the harness
-        run: cargo test --manifest-path "$MANIFEST" --no-run
+        run: |
+          cp Cargo.lock probe/f-sync-proptest/Cargo.lock
+          cargo test --manifest-path "$MANIFEST" --no-run
       - name: The rule, 2000 cases each
         run: |
           mkdir -p out
