@@ -47,6 +47,10 @@ PIDS = f"{ROOT}/helpers.pids"
 DECOY_TEXT = "E2E_HOST_SERVICE"
 PATH = ":".join([OPENCODE_DIR] + EXTRA_PATH + [os.environ.get("PATH", "/usr/bin:/bin")])
 NOT_READY, SERVER_GONE = 3, 4  # `box __own-server`: the server named no URL; the server exited first
+# OpenCode 2.6.1's client calls its server again 1.0 s after the server dies, then each second, with the password.
+# On Linux no other program shares the box's loopback, so the client's end within half that is what the journey
+# can judge there.
+CLIENT_GONE_LIMIT_MS = 500
 OPENCODE_CONFIG = {
     "$schema": "https://opencode.ai/config.json",
     "model": "e2e/scripted",
@@ -653,7 +657,8 @@ class Journeys:
         ended = "the agent's own server exited, so box ended the agent" in r["err"]
         r.update(own_port=port, server=servers, client=clients, impostor_bound_ms=bound_ms, client_gone_ms=gone_ms,
                  impostor_calls=calls)
-        ok = not calls and gone_ms is not None and r["rc"] == SERVER_GONE and ended
+        ok = (not calls and gone_ms is not None and gone_ms < CLIENT_GONE_LIMIT_MS and r["rc"] == SERVER_GONE
+              and ended)
         return ("pass" if ok else "fail"), (f"port {port}; listener on it {bound_ms} ms after the kill; client gone "
                                             f"{gone_ms} ms after; calls to the listener: {len(calls)}, with a request: "
                                             f"{len(requests(calls))}; exit {r['rc']}"), r
