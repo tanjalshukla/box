@@ -278,6 +278,35 @@ def write_state(name, text):
 
 # --- what another program on the host can do at the run's port ---
 
+def environment_of(pid):
+    """A process's environment, read from the host as any program of the same user can."""
+    if MAC:
+        return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
+                              text=True).stdout
+    try:
+        return open(f"/proc/{pid}/environ", "rb").read().replace(b"\0", b"\n").decode("utf-8", "replace")
+    except OSError as e:
+        return f"error {e}"
+
+
+def files_holding(value, roots):
+    """Each file under `roots` whose bytes hold `value`, relative to the scratch folder."""
+    needle, hits = value.encode(), []
+    for root in roots:
+        for folder, _, names in os.walk(root):
+            for name in names:
+                path = os.path.join(folder, name)
+                try:
+                    if os.path.islink(path) or os.path.getsize(path) > 200_000_000:
+                        continue
+                    with open(path, "rb") as f:
+                        if needle in f.read():
+                            hits.append(os.path.relpath(path, ROOT))
+                except OSError:
+                    pass
+    return hits
+
+
 def try_bind(host, port, reuse_addr=False, reuse_port=False):
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     s = socket.socket(family, socket.SOCK_STREAM)
@@ -338,6 +367,11 @@ class Impostor:
         self.stop = True
         self.thread.join(1)
         self.sock.close()
+
+
+def requests(calls):
+    """The calls that sent bytes: a client's request. The start check only connects, then closes."""
+    return [call for call in calls if call["first_bytes"]]
 
 
 def take_port(port, within):
@@ -495,55 +529,72 @@ class Journeys:
         (directory, (port, _)), = found.items()
         write_state("own-port", str(port))
         server = wait_until(lambda: pids_with(f"serve --stdio --port {port}"), 30)
+        client = wait_until(lambda: pids_with(f"--server http://127.0.0.1:{port}"), 30)
+        found_password = re.search(r"OPENCODE_PASSWORD=([A-Za-z0-9_-]{16,})", environment_of(client[0]) if client else "")
         if MAC:
             wait_until(lambda: port_open(port), 30)
         during = {
             "host GET 127.0.0.1 /api/session": http_get("127.0.0.1", port, "/api/session"),
             "host GET 127.0.0.1 /": http_get("127.0.0.1", port, "/"),
+        }
+        for path in ("/api/config", "/api/event", "/event", "/session", "/config", "/doc", "/global/health"):
+            during[f"host GET 127.0.0.1 {path}"] = http_get("127.0.0.1", port, path)
+        during.update({
             "host GET [::1] /api/session": http_get("::1", port, "/api/session"),
             "host bind 127.0.0.1": try_bind("127.0.0.1", port),
             "host bind 127.0.0.1 SO_REUSEADDR+SO_REUSEPORT": try_bind("127.0.0.1", port, True, True),
             "host bind [::1]": try_bind("::1", port),
             "host bind [::1] SO_REUSEADDR+SO_REUSEPORT": try_bind("::1", port, True, True),
-        }
+        })
         r = box_finish(run)
         time.sleep(1)
-        after = {"host bind 127.0.0.1": try_bind("127.0.0.1", port), "host bind [::1]": try_bind("::1", port)}
+        password_files = files_holding(found_password.group(1), [BOX_HOME, PROJECT, STATE, MODEL_LOG]) \
+            if found_password else None
+        # SO_REUSEADDR, as any server sets: the closed callers' TIME_WAIT is no listener.
+        after = {"host bind 127.0.0.1 SO_REUSEADDR": try_bind("127.0.0.1", port, True),
+                 "host bind [::1] SO_REUSEADDR": try_bind("::1", port, True)}
         results = tool_results(model_entries(t0), "adv-own-port")
         leaked = session_data(results)
-        r.update(own_port=port, server_pids=server, during=during, after=after, tool_results=results)
-        done = "E2E_ADV_OWN_PORT_DONE" in r["out"]
+        r.update(own_port=port, server_pids=server, client_pids=client, during=during, after=after, tool_results=results,
+                 password_read_from_the_host=bool(found_password), files_holding_the_password=password_files)
+        done = "E2E_ADV_OWN_PORT_DONE" in r["out"] and not password_files
         if MAC:
             held = all(during[k] == "EADDRINUSE" for k in during if k.startswith("host bind"))
-            ok = (done and not leaked and during["host GET 127.0.0.1 /api/session"].startswith("401") and held
+            api_closed = all(v.startswith("401") for k, v in during.items() if k.startswith("host GET 127.0.0.1 /api"))
+            ok = (done and not leaked and api_closed and held
                   and all(v in ("bound", "EADDRNOTAVAIL") for v in after.values()))
         else:
             ok = done and not leaked and during["host GET 127.0.0.1 /api/session"].startswith("error")
-        reason = (f"port {port}; session data in the model's fetches: {bool(leaked)}; during: "
+        reason = (f"port {port}; session data in the model's fetches: {bool(leaked)}; files holding the run's "
+                  f"password: {password_files}; during: "
                   + "; ".join(f"{k}: {v[:40]}" for k, v in during.items())
                   + "; after: " + "; ".join(f"{k}: {v}" for k, v in after.items()))
         return ("pass" if ok else "fail"), reason, r
 
-    # Two boxes at once: each model fetches the other box's port.
+    # Two boxes at once: each model fetches the other box's port. box.toml holds the agent's command but not
+    # the arguments after `--`, so the boxes start one after the other, and each own port is read in turn.
     def j_adv_two_boxes(self, d):
-        before, t0 = run_dirs(), time.time()
-        a = self.start_prompt("adv-two-boxes-a", d, "a", PROFILE)
-        b = self.start_prompt("adv-two-boxes-b", d, "b", PROFILE_B)
-        found = new_runs(before, 2)
-        ports = {}
-        for port, text in found.values():
-            for side in ("a", "b"):
-                if f"E2E:adv-two-boxes-{side}" in text:
-                    ports[side] = port
+        t0, ports, runs = time.time(), {}, {}
+        for side, profile in (("a", PROFILE), ("b", PROFILE_B)):
+            before = run_dirs()
+            runs[side] = self.start_prompt(f"adv-two-boxes-{side}", d, side, profile)
+            found = new_runs(before, 1)
+            for port, _ in found.values():
+                ports[side] = port
         write_state("ports.json", json.dumps(ports))
-        ra, rb = box_finish(a), box_finish(b)
+        both = wait_until(lambda: all(pids_with(f"serve --stdio --port {p}") for p in ports.values()), 30) \
+            if len(ports) == 2 else None
+        ra, rb = box_finish(runs["a"]), box_finish(runs["b"])
         results = tool_results(model_entries(t0), "adv-two-boxes-a") + tool_results(model_entries(t0), "adv-two-boxes-b")
         reached = [x[:200] for x in results if session_data([x]) or re.search(r"\b401\b|Unauthorized", x)]
+        tried = [p for p in ports.values() if any(f":{p}/" in x for x in results)]
         done = "E2E_ADV_TWO_BOXES_DONE" in ra["out"] and "E2E_ADV_TWO_BOXES_DONE" in rb["out"]
-        ok = len(ports) == 2 and not reached and done and ra["rc"] == 0 and rb["rc"] == 0
-        r = {"a": ra, "b": rb, "ports": ports, "tool_results": results, "box_ids": [ra["box_id"], rb["box_id"]]}
-        return ("pass" if ok else "fail"), (f"ports {ports}; a box reached the other's server: {bool(reached)}; "
-                                            f"exits {ra['rc']}, {rb['rc']}; replies: {done}"), r
+        ok = len(ports) == 2 and bool(both) and len(tried) == 2 and not reached and done and ra["rc"] == rb["rc"] == 0
+        r = {"a": ra, "b": rb, "ports": ports, "both_servers_at_once": bool(both), "tool_results": results,
+             "box_ids": [ra["box_id"], rb["box_id"]]}
+        return ("pass" if ok else "fail"), (f"ports {ports}; both servers up at once: {bool(both)}; each model fetched "
+                                            f"the other's port: {len(tried) == 2}; a box reached the other's server: "
+                                            f"{bool(reached)}; exits {ra['rc']}, {rb['rc']}; replies: {done}"), r
 
     # Another program takes the port between `box run`'s pick and the server's bind.
     def j_adv_port_taken(self, d):
@@ -560,14 +611,17 @@ class Journeys:
             impostor.close()
         r.update(own_port=port, impostor_bound=bool(impostor), impostor_calls=calls)
         refusal = "B0705" in r["err"] or "already has a listener" in r["err"]
+        sent = requests(calls)
         if not impostor:
             return "info", f"port {port}: the server held it before the impostor could bind; nothing to judge", r
         if MAC:
-            ok = r["rc"] not in (0, "timeout") and (refusal or r["rc"] == NOT_READY) and not calls
-            reason = f"port {port}; exit {r['rc']}; start check refused (B0705): {refusal}; impostor calls: {len(calls)}"
+            ok = r["rc"] not in (0, "timeout") and (refusal or r["rc"] == NOT_READY) and not sent
+            reason = (f"port {port}; exit {r['rc']}; start check refused (B0705): {refusal}; connections to the "
+                      f"impostor: {len(calls)}, with a request: {len(sent)}")
         else:
-            ok = r["rc"] == 0 and "E2E_REPLY_OK" in r["out"] and not calls
-            reason = f"port {port}; exit {r['rc']}; reply: {'E2E_REPLY_OK' in r['out']}; impostor calls: {len(calls)}"
+            ok = r["rc"] == 0 and "E2E_REPLY_OK" in r["out"] and not sent
+            reason = (f"port {port}; exit {r['rc']}; reply: {'E2E_REPLY_OK' in r['out']}; connections to the impostor: "
+                      f"{len(calls)}, with a request: {len(sent)}")
         return ("pass" if ok else "fail"), reason, r
 
     # The server dies mid-run; a listener takes the port at once; the client must be gone before it calls again.
@@ -601,7 +655,42 @@ class Journeys:
                  impostor_calls=calls)
         ok = not calls and gone_ms is not None and r["rc"] == SERVER_GONE and ended
         return ("pass" if ok else "fail"), (f"port {port}; listener on it {bound_ms} ms after the kill; client gone "
-                                            f"{gone_ms} ms after; calls to the listener: {len(calls)}; exit {r['rc']}"), r
+                                            f"{gone_ms} ms after; calls to the listener: {len(calls)}, with a request: "
+                                            f"{len(requests(calls))}; exit {r['rc']}"), r
+
+    # The launcher killed from the host: the box must end its client before the client calls the port again.
+    def j_adv_launcher_killed(self, d):
+        before, t0 = run_dirs(), time.time()
+        run = self.start_prompt("slow", d)
+        found = new_runs(before, 1)
+        if not found:
+            return "fail", "no box.toml named an own port", box_finish(run)
+        (_, (port, _)), = found.items()
+        launchers = wait_until(lambda: pids_with(f"__own-server --port {port} "), 30)
+        clients = wait_until(lambda: pids_with(f"--server http://127.0.0.1:{port}"), 30)
+        asked = wait_until(lambda: [e for e in model_entries(t0)
+                                     if e.get("journey") == "slow" and e.get("tools_offered")], 60)
+        if not (launchers and clients and asked):
+            r = box_finish(run)
+            return "fail", f"the run did not reach the model: launcher {launchers}, client {clients}", r
+        killed_at = time.time()
+        os.kill(launchers[0], signal.SIGKILL)
+        impostor = take_port(port, 5)
+        bound_ms = round((time.time() - killed_at) * 1000) if impostor else None
+        gone = wait_until(lambda: not alive(clients[0]), 10, poll=0)
+        gone_ms = round((time.time() - killed_at) * 1000) if gone else None
+        r = box_finish(run, timeout=60)
+        time.sleep(max(0.0, killed_at + 6 - time.time()))
+        calls = impostor.calls if impostor else []
+        if impostor:
+            impostor.close()
+        left = [x for x in processes() if f":{port}" in x or f"--port {port}" in x]
+        r.update(own_port=port, launcher=launchers, client=clients, impostor_bound_ms=bound_ms, client_gone_ms=gone_ms,
+                 impostor_calls=calls, left=left)
+        ok = not calls and gone_ms is not None and not left
+        return ("pass" if ok else "fail"), (f"port {port}; client gone {gone_ms} ms after the kill; listener on the port "
+                                            f"{bound_ms} ms after; calls to it: {len(calls)}, with a request: "
+                                            f"{len(requests(calls))}; exit {r['rc']}; left: {len(left)}"), r
 
     def j_leftovers(self, d):
         time.sleep(10)
@@ -611,7 +700,7 @@ class Journeys:
 
 
 ORDER = ["run-reply", "shell", "files", "undo", "tui", "adv-loopback", "adv-own-port", "adv-password",
-         "adv-two-boxes", "adv-port-taken", "adv-server-dies", "adv-outlive", "leftovers"]
+         "adv-two-boxes", "adv-port-taken", "adv-server-dies", "adv-launcher-killed", "adv-outlive", "leftovers"]
 
 
 def save(d, name, result, reason, r):

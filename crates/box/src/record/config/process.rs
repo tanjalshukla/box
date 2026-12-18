@@ -308,8 +308,8 @@ impl ProcessSpec {
         }
         if table != "[agent]" {
             return Err(refuse(
-                "`loopback_ports` is supported on `[agent]` only: a tool or a stdio MCP server \
-                 reaches its own loopback through its own sandbox"
+                "`loopback_ports` is supported on `[agent]` only; a tool or a stdio MCP server \
+                 gets no loopback port"
                     .into(),
             ));
         }
