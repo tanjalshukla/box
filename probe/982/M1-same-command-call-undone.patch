@@ -1,0 +1,11 @@
+--- a/crates/cli/profile/src/mcp.rs
++++ b/crates/cli/profile/src/mcp.rs
+@@ -1115,7 +1115,7 @@
+                 commands.get(&(command.clone(), wildcard_command_of(&entry).is_some()))
+         {
+             if let Some(program) = command.first() {
+-                write_resolved_program(&mut imports, &name, program);
++                let _ = program;
+             }
+             servers.skipped.push(skip(format!(
+                 "has the same detected command as the server {other}; calls routed to {other} \

@@ -1,0 +1,29 @@
+# Probe, never a PR: undo each call of #982's fix and see the test that pins it fail.
+name: "Probe: pins for #982"
+on:
+  push:
+    branches: ["probe/982-pins"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Pins
+        run: bash probe/982/run.sh
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pins-982
+          path: ${{ runner.temp }}/pins
+          retention-days: 7
