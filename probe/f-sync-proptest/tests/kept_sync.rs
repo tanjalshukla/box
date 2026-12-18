@@ -340,8 +340,8 @@ impl Model {
             HostFile::Parses => {}
         }
         let before = copy.clone();
-        let (mut copied, mut replaced, mut removed, mut blocked) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let (mut copied, mut replaced, mut removed, mut removed_edits, mut blocked) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for path in &keep {
             let name = shown(path);
             let host = get(&self.host, path).cloned();
@@ -358,8 +358,10 @@ impl Model {
                     blocked.push(named);
                     continue;
                 }
-                if host.is_none() {
+                if host.is_none() && last == held {
                     removed.push(named);
+                } else if host.is_none() {
+                    removed_edits.push(named);
                 } else if last == held {
                     copied.push(named);
                 } else {
@@ -382,6 +384,12 @@ impl Model {
             lines.push(format!(
                 "removed {}, which {source} no longer has",
                 removed.join(", ")
+            ));
+        }
+        if !removed_edits.is_empty() {
+            lines.push(format!(
+                "removed the box's edit of {}, which {source} no longer has",
+                removed_edits.join(", ")
             ));
         }
         for named in blocked {
