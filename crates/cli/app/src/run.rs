@@ -439,6 +439,11 @@ pub(crate) fn compile_run(
         }
         None => None,
     };
+    if let Some(own) = resolved.own_server.clone() {
+        let executable = crate::installation::executable()
+            .map_err(|source| io_error("find", Path::new("box"), source))?;
+        crate::own_server::give_the_agent_its_own_server(&mut resolved.agent, &own, &executable)?;
+    }
     let declared = plugin::sources(&layers)
         .into_iter()
         .map(|(scheme, plugin)| {

@@ -1,5 +1,4 @@
-# Draft: OpenCode (https://opencode.ai) in a box. Tested with @opencode/cli 2.6.1 from npm (Bun 1.4.4) on
-# Linux arm64; earlier spikes with opencode-ai 1.19.6 on macOS arm64.
+# Draft: OpenCode (https://opencode.ai) in a box. Tested with @opencode/cli 2.6.1 (Bun 1.4.4) from npm.
 [pack]
 name = "@box/opencode"
 version = 1
@@ -30,6 +29,19 @@ installation = ["npm"]
 [code]
 runtime = "bun"
 
+# Every OpenCode 2.x mode is a client of OpenCode's own server, a second opencode process, which
+# it reaches over HTTP on 127.0.0.1. A Mac has one loopback for every process, so box picks a free
+# port for each run, gives the agent that one port, and starts `opencode serve --stdio --port <port>`
+# first. The client (`opencode --server http://127.0.0.1:<port> ...`) starts once the server names
+# that URL, and the two end together. Both get a new password for each run, in
+# OPENCODE_PASSWORD; the server refuses `/api` without it.
+[own-server]
+arguments = ["serve", "--stdio"]
+port-flag = "--port"
+ready-key = "url"
+client-flag = "--server"
+password-variable = "OPENCODE_PASSWORD"
+
 # OpenCode keeps config, data (sessions, sqlite db, logs), cache (bin/, node_modules) and state in
 # the four XDG folders; even `--version` creates them.
 [storage]
@@ -46,10 +58,17 @@ PATH = "${{ tool.rg.root }}:${{ tool.git.root }}:/usr/bin:/bin"
 OPENCODE_DISABLE_AUTOUPDATE = "1"
 # No fetch of the model list from models.opencode.ai; the binary carries a snapshot.
 OPENCODE_DISABLE_MODELS_FETCH = "1"
+# Machines run the model's shell and file tools on other computers, outside the box. Release builds
+# keep them off, and this wins over a config file that turns them on.
+OPENCODE_FLAGS = "-machines"
 # OpenCode stops on EPERM from access(~/.opencode); macOS refuses a lookup of a missing path that no
 # grant covers (#372), and box refuses a grant on a missing path. Global.Path.home reads this
 # variable before os.homedir(); it is a test hook in OpenCode, not a documented setting.
 OPENCODE_TEST_HOME = "${{ storage.home }}"
+# Undo's snapshots run git directly, and git stops on EPERM from a config file the box does not
+# grant: the system's gitconfig, then ~/.gitconfig. Without these, undo restores no files.
+GIT_CONFIG_NOSYSTEM = "1"
+HOME = "${{ storage.home }}"
 
 # OpenCode's grep and glob tools start rg themselves, found on PATH, else downloaded into
 # cache/opencode/bin, which the box neither extracts (no tar) nor runs (a writable folder).

@@ -1,0 +1,51 @@
+# Probe, never a PR: OpenCode 2.6.1 in a box on Linux as a client of its own server, on a port the box
+# gives the agent. The scripted model only: no secret, no model call.
+name: "Probe: OpenCode's own server, Linux"
+on:
+  push:
+    branches: ["probe/b-port-*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      BOX_TELEMETRY: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Ubuntu 24.04's AppArmor default refuses the user namespaces a box needs.
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Build box and helpers
+        run: cargo build --locked -p strands-box-cli -p strands-box -p strands-box-containment --bin box --bin strands-box --bin strands-box-sock-alias --bin strands-box-contain-trampoline
+      - name: Install ripgrep
+        run: sudo apt-get update -q && sudo apt-get install -y -q ripgrep
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22.22.2"
+          package-manager-cache: false
+      - name: Install OpenCode 2.6.1
+        run: npm i --prefix "$RUNNER_TEMP/oc" @opencode/cli@2.6.1
+      - name: Journeys
+        run: bash probe/opencode-e2e/ci.sh
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: opencode-own-server-linux
+          path: ${{ runner.temp }}/out
+          retention-days: 7

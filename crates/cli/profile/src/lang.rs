@@ -36,6 +36,7 @@ const LANGUAGE_KEYS: &[&str] = &[
     PLUGINS,
     MCP_SERVERS,
     CODE,
+    crate::own_server::TABLE,
 ];
 
 /// The pack table that names the runtime whose native code `box` copies into the agent's code
@@ -72,7 +73,15 @@ pub(crate) const TOOL_KEYS: &[&str] = &[
 ];
 
 /// The tables a tool pack cannot write, because it writes one tool.
-const NOT_IN_A_TOOL_PACK: &[&str] = &["agent", "egress", "mcp", "tool", "telemetry", CODE];
+const NOT_IN_A_TOOL_PACK: &[&str] = &[
+    "agent",
+    "egress",
+    "mcp",
+    "tool",
+    "telemetry",
+    CODE,
+    crate::own_server::TABLE,
+];
 /// The profile key that fills the slot of `[agent] command`, and the name of that slot.
 const AGENT_ARGS: &str = "agent-args";
 
@@ -1436,6 +1445,7 @@ fn check_kind(layer: &mut Layer) -> Result<(), Refusal> {
                 "storage",
                 MCP_SERVERS,
                 CODE,
+                crate::own_server::TABLE,
             ],
         )
     } else {
@@ -1473,6 +1483,18 @@ fn check_kind(layer: &mut Layer) -> Result<(), Refusal> {
     check_code(&layer.table)?;
     if !layer.shared {
         check_profile_filesystem(&layer.table)?;
+    }
+    if layer.shared
+        && crate::own_server::OwnServer::of(&layer.table)?.is_some()
+        && !is_agent_pack(&layer.table)
+    {
+        return Err(Refusal::at(
+            format!(
+                "`[{}]` belongs in an agent pack: it starts the agent's own program as its server",
+                crate::own_server::TABLE
+            ),
+            &[crate::own_server::TABLE],
+        ));
     }
     let known: Vec<&str> = own.iter().chain(BOX_KEYS).copied().collect();
     if let Some(key) = layer
@@ -4219,6 +4241,8 @@ pub(crate) struct Expanded {
     pub(crate) dropped: Vec<(String, String)>,
     /// The runtime that `[code]` names.
     pub(crate) code: Option<crate::profile::CodeRuntime>,
+    /// How the agent's program serves its own client, from `[own-server]`.
+    pub(crate) own_server: Option<crate::own_server::OwnServer>,
 }
 
 /// Why `expand` stopped, and whether the reason is a file or a program the host lacks.
@@ -4362,6 +4386,8 @@ pub(crate) fn expand(
         .and_then(|code| code.get("runtime"))
         .and_then(toml::Value::as_str)
         .and_then(crate::profile::CodeRuntime::parse);
+    let own_server =
+        crate::own_server::OwnServer::of(&table).map_err(|refusal| refused(refusal.reason))?;
     for key in LANGUAGE_KEYS {
         table.remove(*key);
     }
@@ -4488,6 +4514,7 @@ pub(crate) fn expand(
         mcp_sources,
         dropped: resolver.dropped,
         code,
+        own_server,
     })
 }
 

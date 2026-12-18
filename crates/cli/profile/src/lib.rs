@@ -17,6 +17,7 @@ pub mod locate;
 pub mod mcp;
 pub mod mcp_config;
 mod mcp_opencode;
+pub mod own_server;
 pub mod plugin;
 pub mod profile;
 mod program;
