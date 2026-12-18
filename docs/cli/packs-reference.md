@@ -291,7 +291,7 @@ optional = true
 | `when` | Copy only when the condition holds, as in [`when`](profiles-reference.md#when). |
 | `sync` | `true` brings the copy up to date with your file on each run. Without it, the copy is made once. On a row with `keep`, each run brings each kept value up to date, and the rest of the file stays as the agent left it. Not on a row with `kind` and no `keep`, or with `fill`, and no `set` row on a kept value. |
 | `exclude` | Names that a folder copy leaves out, such as `["mcp.json"]`. Each is one file or folder name, with no `/` and no `*`, `?`, or `[`: a name is matched whole, not as a pattern, and without regard to case. The copy leaves out every entry of that name at any depth, on the first copy and on each `sync`. An `exclude` added to a row whose copy is already in storage does not delete what it names from the box: each `box run` and `box profile show` name the file it kept until you delete it in storage. Only on a row with `sync = true`, and not on a row with `kind`, `keep`, `set`, or `fill`. A source that is one file stops the run. |
-| `kind` | `"json"` or `"toml"`. Required with `keep`, `set`, or `fill`, and refused without them. |
+| `kind` | `"json"` or `"toml"`. Required with `keep`, `set`, or `fill`, and refused without them. A `"json"` file must hold an object: `null` or a list reads as a file that is not JSON. |
 | `keep` | The values to copy, as a list of key lists. Without it, the whole file is copied. See [Copy only part of a settings file](#copy-only-part-of-a-settings-file). |
 | `fill` | `true` adds each `keep` value that the copy lacks, on every run. See [Add missing values on every run](#add-missing-values-on-every-run). |
 | `[[storage.files.set]]` | Rows of `key` and `value` that write a value into the copy on every run. See [Set a value in the copy on every run](#set-a-value-in-the-copy-on-every-run). |
@@ -448,6 +448,7 @@ such as `agent/config/skills/review.md`, or a kept value in one, such as
 | `keeps the box's copy of <path>, which differs from the host` | `box` has no record of an earlier copy of the row, and the copy differs from your file. The next run keeps the copy, and your next edit of the file replaces it. | To take your version now, delete the copy from storage. |
 | `keeps <path>, which the host no longer has` | You deleted the file, and the copy keeps it. | To remove it from the box, delete it from storage. |
 | `will remove <value>, which the host no longer has` | You removed a kept value from your file, so the next run removes it from the copy. | Nothing. |
+| `will remove the box's edit of <value>, which the host no longer has` | You removed a kept value from your file, and the box also changed it, so the next run removes the box's edit. | To keep the box's edit, copy it out of storage before the run. |
 | `cannot update <path>: <why>` | `box` cannot bring the file up to date, for the reason that `<why>` gives, and leaves the copy as it is. | Fix what `<why>` names. |
 
 When a run brings a `sync` copy up to date, it prints what it did, such as

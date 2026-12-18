@@ -171,6 +171,8 @@ pub struct Update {
     pub(crate) excluded: Vec<String>,
     /// Kept values that the host no longer has, removed from the copy.
     pub(crate) removed: Vec<String>,
+    /// Kept values that the box changed and the host no longer has, removed from the copy.
+    pub(crate) removed_edits: Vec<String>,
     /// Files `box` could not update, with the reason.
     pub(crate) blocked: Vec<(String, String)>,
     /// Each link or entry on the host that the copy leaves out, as `(host path, reason)`.
@@ -217,6 +219,12 @@ impl Update {
             lines.push(format!(
                 "removed {}, which {source} no longer has",
                 self.removed.join(", ")
+            ));
+        }
+        if !self.removed_edits.is_empty() {
+            lines.push(format!(
+                "removed the box's edit of {}, which {source} no longer has",
+                self.removed_edits.join(", ")
             ));
         }
         lines.extend(
@@ -267,6 +275,12 @@ impl Update {
             parts.push(format!(
                 "will remove {}, which the host no longer has",
                 self.removed.join(", ")
+            ));
+        }
+        if !self.removed_edits.is_empty() {
+            parts.push(format!(
+                "will remove the box's edit of {}, which the host no longer has",
+                self.removed_edits.join(", ")
             ));
         }
         parts.extend(
@@ -769,7 +783,8 @@ pub fn update_values(
             Step::Same => {}
             Step::Kept => update.kept.push(named(path)),
             Step::Adopted => update.adopted.push(named(path)),
-            Step::Copied | Step::Replaced if gone => update.removed.push(named(path)),
+            Step::Copied if gone => update.removed.push(named(path)),
+            Step::Replaced if gone => update.removed_edits.push(named(path)),
             Step::Copied => update.copied.push(named(path)),
             Step::Replaced => update.replaced.push(named(path)),
         }
@@ -1213,14 +1228,72 @@ mod tests {
             ]
         );
         assert_eq!(value(), serde_json::json!({"a": 11, "z": 0}));
+
+        std::fs::write(&file.target, r#"{"a": 12, "z": 0}"#).expect("a box edit");
+        fixture.write("s.json", r#"{"c": 3}"#);
+        let refusals = Refusals {
+            home: fixture.home.clone(),
+            ..Refusals::default()
+        };
+        let record = load(&fixture.root).expect("a record");
+        let (preview, _) = update_values(&file, record.values(&file.relative), &refusals, false)
+            .expect("an update");
+        assert_eq!(
+            preview.summary(),
+            "will remove the box's edit of a in config/s.json, which the host no longer has"
+        );
+        assert_eq!(
+            fixture.run(&file).synced,
+            ["removed the box's edit of a in config/s.json, which ~/s.json no longer has"]
+        );
     }
 
-    /// A host file that no longer parses is the host's problem: the run names it, leaves the copy
-    /// as it is, and goes on.
+    /// A host file that no longer parses, or holds no JSON object, is the host's problem: the run
+    /// names it, leaves the copy and the record as they are, and goes on.
     #[test]
     fn a_host_file_that_does_not_parse_leaves_the_kept_values_and_blames_the_host() {
+        for (host, reason) in [
+            (r#"{"a": "#, "is not JSON"),
+            ("null", "is not a JSON object"),
+            ("[]", "is not a JSON object"),
+        ] {
+            let fixture = Fixture::new();
+            fixture.write("s.json", r#"{"a": 1}"#);
+            let mut file = fixture.row("s.json", "config/s.json", true);
+            file.edit = Some(crate::storage_edit::Edit {
+                kind: crate::mcp::Format::Json,
+                keep: Some(vec![vec!["a".into()]]),
+                set: Vec::new(),
+                fill: false,
+            });
+            fixture.run(&file);
+            std::fs::write(&file.target, r#"{"a": 5}"#).expect("a box edit");
+            fixture.write("s.json", host);
+            let synced = fixture.run(&file).synced;
+            assert_eq!(synced.len(), 1, "{host}: {synced:?}");
+            assert!(
+                synced[0].starts_with(&format!(
+                    "did not update config/s.json: `storage.files[0]`: the host file {reason}"
+                )),
+                "{host}: {synced:?}"
+            );
+            assert_eq!(fixture.read("config/s.json"), r#"{"a": 5}"#, "{host}");
+            fixture.write("s.json", r#"{"a": 1}"#);
+            fixture.run(&file);
+            assert_eq!(
+                fixture.read("config/s.json"),
+                r#"{"a": 5}"#,
+                "{host}: the record still holds the host's 1, so the box's edit stays"
+            );
+        }
+    }
+
+    /// A first copy, or a copy in storage, that holds no JSON object stops the run, as one that
+    /// does not parse does.
+    #[test]
+    fn a_json_file_that_holds_no_object_stops_a_first_copy_and_a_copy_in_storage() {
         let fixture = Fixture::new();
-        fixture.write("s.json", r#"{"a": 1}"#);
+        let source = fixture.write("s.json", "null");
         let mut file = fixture.row("s.json", "config/s.json", true);
         file.edit = Some(crate::storage_edit::Edit {
             kind: crate::mcp::Format::Json,
@@ -1228,18 +1301,27 @@ mod tests {
             set: Vec::new(),
             fill: false,
         });
-        fixture.run(&file);
-        let copied = fixture.read("config/s.json");
-        fixture.write("s.json", r#"{"a": "#);
-        let synced = fixture.run(&file).synced;
-        assert_eq!(synced.len(), 1, "{synced:?}");
-        assert!(
-            synced[0].starts_with(
-                "did not update config/s.json: `storage.files[0]`: the host file is not JSON"
-            ),
-            "{synced:?}"
+        let run = fixture.home.join(".strands/box/r/r");
+        std::fs::create_dir_all(&run).expect("a run folder");
+        let stopped = || {
+            copy_files(&fixture.storage(&file), &run, &fixture.home, &fixture.home)
+                .expect_err("the run stops")
+                .to_string()
+        };
+        assert_eq!(
+            stopped(),
+            format!(
+                "cannot copy {} into storage: `storage.files[0]`: the source is not a JSON object",
+                source.display()
+            )
         );
-        assert_eq!(fixture.read("config/s.json"), copied);
+        fixture.write("s.json", r#"{"a": 1}"#);
+        fixture.run(&file);
+        std::fs::write(&file.target, "null").expect("a box edit");
+        assert_eq!(
+            stopped(),
+            "`storage.files[0]`: config/s.json in storage is not a JSON object"
+        );
     }
 
     /// A first copy starts the record of its kept values again, so a path that an earlier copy
