@@ -320,6 +320,8 @@ pub(crate) struct CompiledRun {
     /// Each declared secret source, as `(scheme, program, the plugin that declares it)`, with no
     /// plugin for a source of the profile.
     pub(crate) sources: Vec<(String, String, Option<String>)>,
+    /// The agent's code folder, when a pack's `[code]` asks for one.
+    pub(crate) code: Option<strands_box_cli_profile::code_folder::CodeFolder>,
 }
 
 pub(crate) struct RunSettings<'a> {
@@ -405,6 +407,38 @@ pub(crate) fn compile_run(
         ]);
     }
     let hooks = import_hooks(&mut resolved, &host.home);
+    let code = match resolved.code {
+        Some(runtime) => {
+            let refused = |reason: String| Error::Profile {
+                path: source.profile.path.clone(),
+                line: None,
+                reason,
+            };
+            let spelling = resolved
+                .agent
+                .command
+                .first()
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            let program = strands_box_cli_profile::code_program(
+                &spelling,
+                workspace,
+                &storage,
+                &host.home,
+                &host.box_home,
+            )
+            .map_err(refused)?;
+            let code = strands_box_cli_profile::code_folder::CodeFolder::for_program(
+                runtime,
+                &program,
+                &host.home,
+                &host.box_home,
+            )?;
+            code.grant(&mut resolved).map_err(refused)?;
+            Some(code)
+        }
+        None => None,
+    };
     if let Some(own) = resolved.own_server.clone() {
         let executable = crate::installation::executable()
             .map_err(|source| io_error("find", Path::new("box"), source))?;
@@ -454,6 +488,7 @@ pub(crate) fn compile_run(
         packs,
         plugins,
         sources: declared,
+        code,
     })
 }
 
@@ -529,6 +564,8 @@ pub struct Launch {
     mcp_unread: Vec<(String, String)>,
     limits_dropped: Option<String>,
     hooks: Vec<String>,
+    /// What filling the agent's code folder did, when this run wrote it.
+    code: Option<String>,
     project: Option<String>,
     mcp_names: Vec<String>,
     display: Display,
@@ -1208,8 +1245,24 @@ impl Launcher {
                 compiled,
                 resolved,
                 hooks,
+                code,
                 ..
             } = run;
+            // Before the box starts, because Box Core refuses a grant on a missing path.
+            let code = match code {
+                Some(code) => {
+                    phase("Copying native libraries");
+                    code.fill()?.filter(|copied| *copied > 0).map(|copied| {
+                        format!(
+                            "copied {copied} native {} of {} into {}, once for this program file",
+                            if copied == 1 { "library" } else { "libraries" },
+                            tilde(home, code.program()),
+                            tilde(home, code.folder())
+                        )
+                    })
+                }
+                None => None,
+            };
             let moved = if reused {
                 recorded_workspace(&instance.directory.join("box.toml"))?
                     .filter(|last| *last != workspace)
@@ -1315,6 +1368,7 @@ impl Launcher {
                 mcp_unread: resolved.servers.unread_lines(home),
                 limits_dropped: compiled.limits_dropped,
                 hooks,
+                code,
                 project,
                 mcp_names: resolved.mcp.keys().cloned().collect(),
                 display: launcher.display,
@@ -2591,6 +2645,9 @@ impl Launch {
             eprintln!("box: no automatic MCP declaration for {server} (from {file}): {why}");
         }
         for line in self.hooks() {
+            eprintln!("box: {line}");
+        }
+        if let Some(line) = &self.code {
             eprintln!("box: {line}");
         }
         if let Some(line) = self.project_notice() {
