@@ -598,6 +598,7 @@ impl RunContract {
             &egress,
             &remote_mcp,
             agent_ingress(self.file.agent.as_ref()),
+            agent_loopback_ports(self.file.agent.as_ref()),
         )?;
         let _ = routes_for_and_remote(&egress, &remote_mcp, &declared)?;
         let mut sources = vec![self.source];
@@ -868,6 +869,9 @@ const MACH_RECORD_VERSION: u32 = 44;
 /// The record version of a record that sets any resource key in `[limits]`, so an older build
 /// refuses the box rather than resuming it with its workload uncapped.
 const RESOURCE_LIMITS_RECORD_VERSION: u32 = 45;
+/// The record version of a record whose agent names `loopback_ports`, so an older build refuses the
+/// box rather than resuming it without the agent's own ports.
+const LOOPBACK_PORTS_RECORD_VERSION: u32 = 46;
 
 /// Experimental mechanisms require explicit operator selection.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -968,7 +972,9 @@ fn record_version<'a>(
     secret_type: bool,
 ) -> u32 {
     let ingress = agent.is_some_and(|agent| !agent.ingress.is_empty());
-    if limits.has_resource_limits() {
+    if agent.is_some_and(|agent| !agent.loopback_ports.is_empty()) {
+        LOOPBACK_PORTS_RECORD_VERSION
+    } else if limits.has_resource_limits() {
         RESOURCE_LIMITS_RECORD_VERSION
     } else if specs.clone().any(|spec| !spec.mach.is_empty()) {
         MACH_RECORD_VERSION
@@ -1326,6 +1332,7 @@ impl Record {
             SECRET_TYPE_RECORD_VERSION,
             MACH_RECORD_VERSION,
             RESOURCE_LIMITS_RECORD_VERSION,
+            LOOPBACK_PORTS_RECORD_VERSION,
         ]
         .contains(&stamped.version)
         {
@@ -2004,6 +2011,7 @@ impl ConfigFile {
             &self.egress,
             &BTreeMap::new(),
             agent_ingress(self.agent.as_ref()),
+            agent_loopback_ports(self.agent.as_ref()),
         )?;
         validate_egress(&self.egress, &self.declared_sources()?)?;
         Ok(())
@@ -2026,6 +2034,11 @@ impl ConfigFile {
 /// The `[[agent.ingress]]` entries of `agent`, or none.
 fn agent_ingress(agent: Option<&ProcessSpec>) -> &[ingress::Ingress] {
     agent.map_or(&[], |agent| agent.ingress.as_slice())
+}
+
+/// The `loopback_ports` of `agent`, or none.
+fn agent_loopback_ports(agent: Option<&ProcessSpec>) -> &[u16] {
+    agent.map_or(&[], |agent| agent.loopback_ports.as_slice())
 }
 
 /// Refuse a `[tool.<name>]` label that is not one plain component.
@@ -2356,6 +2369,7 @@ mod tests {
             network: None,
             grammar: None,
             ingress: Vec::new(),
+            loopback_ports: Vec::new(),
         }
     }
 
@@ -3837,7 +3851,7 @@ env = {}
     /// A foreign version refuses, and the refusal names BOTH versions.
     #[test]
     fn a_record_from_another_format_is_refused() {
-        for found in [RECORD_VERSION - 1, RESOURCE_LIMITS_RECORD_VERSION + 1] {
+        for found in [RECORD_VERSION - 1, LOOPBACK_PORTS_RECORD_VERSION + 1] {
             let text = format!("version = {found}\n");
 
             let error = parsed_record(&text).expect_err("a foreign version must be refused");
@@ -5033,6 +5047,38 @@ command = ["mcp-server-fetch"]
             Err(ConfigError::RecordVersion {
                 found: RECORD_VERSION,
                 expected: INGRESS_RECORD_VERSION
+            })
+        ));
+    }
+
+    /// **An agent's `loopback_ports` stores its own record version**, so an earlier build refuses
+    /// the box rather than resuming it without the agent's own port.
+    #[test]
+    fn agent_loopback_ports_store_a_version_no_earlier_build_reads() {
+        let reached =
+            record_from_config("[agent]\ncommand = [\"/bin/sh\"]\nloopback_ports = [50123]\n")
+                .expect("an agent with a loopback port loads");
+        assert_eq!(reached.version, LOOPBACK_PORTS_RECORD_VERSION);
+        assert_eq!(
+            reached.agent.as_ref().expect("the agent").loopback_ports,
+            [50123]
+        );
+        let text = toml::to_string(&reached).expect("the record serializes");
+        assert_eq!(
+            Record::parse(&text, Path::new("record.toml"))
+                .expect("this build reads its own record"),
+            reached
+        );
+        let mut hidden = reached;
+        hidden.version = RESOURCE_LIMITS_RECORD_VERSION;
+        assert!(matches!(
+            Record::parse(
+                &toml::to_string(&hidden).expect("the record serializes"),
+                Path::new("record.toml")
+            ),
+            Err(ConfigError::RecordVersion {
+                found: RESOURCE_LIMITS_RECORD_VERSION,
+                expected: LOOPBACK_PORTS_RECORD_VERSION
             })
         ));
     }
