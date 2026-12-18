@@ -577,6 +577,34 @@ class Journeys:
                             "commit", "-q", "-m", "base"], check=True)
         return self.j_tui(d, project)
 
+    def j_terminal(self, d, project=PROJECT):
+        # The terminal panel as a user opens it: a scripted reply first (the panel belongs to a session), then
+        # /terminal and a command whose output only a shell prints (the clock). The scripted model answers an
+        # untokened prompt with text only, so the clock cannot come from the agent's bash tool.
+        raw = f"{d}/terminal.raw"
+        t0 = time.time()
+        p = subprocess.run([sys.executable, "-I", f"{HERE}/tui_drive.py", raw, project, "25:E2E:reply go", "1:\\r",
+                            "20:/terminal", "2:\\r", "8:echo PTY-$(date +%s)", "1:\\r", "8:",
+                            "--", BOX, "run", PROFILE], env=env_for(), capture_output=True, text=True, timeout=420)
+        info = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {"error": p.stderr[-400:]}
+        screen = open(raw + ".plain.txt").read() if os.path.exists(raw + ".plain.txt") else ""
+        clock = [int(n) for n in re.findall(r"PTY-(\d{10})", screen) if abs(int(n) - t0) < 600]
+        text = ""
+        for root, _, files in os.walk(f"{BOX_HOME}/storage/{PROFILE}/default/agent/data/opencode/log"):
+            for name in files:
+                text += open(os.path.join(root, name), errors="replace").read()
+        statuses = [int(s) for s in re.findall(r"/terminal http\.status=(\d{3})", text)]
+        lines = [line[:400] for line in text.splitlines() if re.search(r"pty|terminal|PTY", line)
+                 and re.search(r"(?i)error|fail|warn|status=5|EPERM|ENOENT|EACCES", line)]
+        open(f"{d}/terminal-log-lines.txt", "w").write("\n".join(lines) + "\n")
+        r = {"drive": info, "secs": round(time.time() - t0, 1), "box_id": box_id_in(screen), "statuses": statuses}
+        why = blocked_at_start({"out": screen})
+        if why:
+            return "blocked", why, r
+        ok = any(200 <= s < 300 for s in statuses) and bool(clock)
+        return ("pass" if ok else "fail"), (f"terminal request statuses {statuses}; clock on screen {bool(clock)}; "
+                                            f"{len(lines)} terminal error lines"), r
+
     def j_mcp(self, d):
         os.environ["OPENCODE_CONFIG_DIR"] = HOSTCFG
         try:

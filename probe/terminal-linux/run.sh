@@ -75,4 +75,24 @@ mkdir -p "$A"
 cp "$BIN/strands-box-sock-alias" "$A/bash"
 { echo '$ bash -l   (bash = the box Shell alias)'; "$A/bash" -l < /dev/null; echo "exit $?";
   echo '$ bash -lc true'; "$A/bash" -lc true < /dev/null; echo "exit $?"; } > "$OUT/5-alias-login-shell.txt" 2>&1
+# 6. The real panel: OpenCode's interface in a box, a scripted reply, then /terminal and a command.
+E2E_MODE=standalone python3 -I "$GITHUB_WORKSPACE/probe/opencode-e2e/e2e.py" run "$OUT/6-panel-in-box" terminal \
+  > "$OUT/6-panel-in-box.txt" 2>&1
+echo "e2e exit $?" >> "$OUT/6-panel-in-box.txt"
+
+# 6b. The control: the same interface outside any box, with the scripted model on 127.0.0.1 and SHELL=/bin/bash.
+C=$RUNNER_TEMP/panel-control
+mkdir -p "$C/home" "$C/project" && git -C "$C/project" init -q
+python3 -I "$GITHUB_WORKSPACE/probe/opencode-e2e/fake_model.py" 18767 "$C/model.jsonl" > "$C/fake.txt" 2>&1 &
+FAKE=$!
+sleep 2
+CFG='{"$schema":"https://opencode.ai/config.json","model":"e2e/scripted","small_model":"e2e/scripted","share":"disabled","provider":{"e2e":{"npm":"@ai-sdk/openai-compatible","name":"E2E scripted model","options":{"baseURL":"http://127.0.0.1:18767/v1","apiKey":"e2e-not-a-secret"},"models":{"scripted":{"name":"scripted","tool_call":true,"limit":{"context":200000,"output":8192}}}}}}'
+env -i HOME="$C/home" PATH="$E2E_OPENCODE_DIR:/usr/bin:/bin" TERM=xterm-256color LANG=C.UTF-8 SHELL=/bin/bash \
+  OPENCODE_CONFIG_CONTENT="$CFG" OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_MODELS_FETCH=1 \
+  python3 -I "$GITHUB_WORKSPACE/probe/opencode-e2e/tui_drive.py" "$OUT/6b-control.raw" "$C/project" \
+  '25:E2E:reply go' '1:\r' '20:/terminal' '2:\r' '8:echo PTY-$(date +%s)' '1:\r' '8:' -- opencode \
+  > "$OUT/6b-control-drive.txt" 2>&1
+kill "$FAKE" 2>/dev/null
+grep -rhoE "/terminal http\.status=[0-9]{3}" "$C/home" > "$OUT/6b-control-statuses.txt" 2>/dev/null
+grep -oE "PTY-[0-9]{10}" "$OUT/6b-control.raw.plain.txt" | sort -u > "$OUT/6b-control-clock.txt"
 echo done
