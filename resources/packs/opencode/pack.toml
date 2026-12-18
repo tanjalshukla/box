@@ -1,0 +1,59 @@
+# Draft: OpenCode (https://opencode.ai) in a box. Tested with @opencode/cli 2.6.1 from npm (Bun 1.4.4) on
+# Linux arm64; earlier spikes with opencode-ai 1.19.6 on macOS arm64.
+[pack]
+name = "@box/opencode"
+version = 1
+kind = "agent"
+extend = ["@box/base"]
+include = ["@box/rg", "@box/git"]
+
+[run]
+command = [
+    "${{ inputs.opencode.path }}",
+    { slot = "agent-args" },
+]
+
+[inputs.opencode.path]
+description = "The OpenCode program."
+type = "program"
+program = "opencode"
+search = [{ env = "PATH" }]
+installation = ["npm"]
+
+# OpenCode is one Bun program file that packs its native libraries: OpenTUI's, the file finder's, the
+# file watcher's, the terminal's, and iroh's. Bun copies each one to BUN_TMPDIR before it maps it,
+# and the agent may not map code from a folder it can write, so without this the full-screen
+# interface stops at start. box copies them from the program file before the run into a folder
+# the agent reads but never writes, and Bun finds each copy there and writes nothing. The packed
+# helper opencode-pty is not a library, so box leaves it out: OpenCode then runs each command
+# without its process daemon, which would start in a session of its own.
+[code]
+runtime = "bun"
+
+# OpenCode keeps config, data (sessions, sqlite db, logs), cache (bin/, node_modules) and state in
+# the four XDG folders; even `--version` creates them.
+[storage]
+directories = ["home", "config", "data", "cache", "state", "tmp"]
+
+[env]
+XDG_CONFIG_HOME = "${{ storage.config }}"
+XDG_DATA_HOME = "${{ storage.data }}"
+XDG_CACHE_HOME = "${{ storage.cache }}"
+XDG_STATE_HOME = "${{ storage.state }}"
+TMPDIR = "${{ storage.tmp }}"
+SHELL = "${{ box }}/bin/bash"
+PATH = "${{ tool.rg.root }}:${{ tool.git.root }}:/usr/bin:/bin"
+OPENCODE_DISABLE_AUTOUPDATE = "1"
+# No fetch of the model list from models.opencode.ai; the binary carries a snapshot.
+OPENCODE_DISABLE_MODELS_FETCH = "1"
+# OpenCode stops on EPERM from access(~/.opencode); macOS refuses a lookup of a missing path that no
+# grant covers (#372), and box refuses a grant on a missing path. Global.Path.home reads this
+# variable before os.homedir(); it is a test hook in OpenCode, not a documented setting.
+OPENCODE_TEST_HOME = "${{ storage.home }}"
+
+# OpenCode's grep and glob tools start rg themselves, found on PATH, else downloaded into
+# cache/opencode/bin, which the box neither extracts (no tar) nor runs (a writable folder).
+# @box/rg makes rg a Shell tool only, so the agent needs its own exec of the host's rg.
+[filesystem]
+read = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
+exec = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
