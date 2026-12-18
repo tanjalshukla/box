@@ -1,39 +1,43 @@
-# Probe, never a PR: only the arm64 macOS build of the integration branch, for live runs on an Apple
-# silicon Mac. Each arm64 pool is tried; arm64 runners were short of capacity on 2026-12-18.
+# Probe, never a PR: the arm64 macOS build of the integration branch, for live runs on an Apple
+# silicon Mac. GitHub's arm64 macOS pools did not take a job on 2026-12-18, so an Intel runner
+# cross-compiles it; Apple's toolchain on that image builds and ad-hoc signs arm64 binaries.
 name: "Probe: arm64 macOS build"
 on:
   push:
-    branches: ["probe/opencode-integrate"]
+    branches: ["probe/opencode-arm64-build"]
 permissions:
   contents: read
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-26, macos-15]
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15-intel
     timeout-minutes: 60
+    env:
+      TARGET: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
-      - name: Build box and helpers
-        run: cargo build --locked -p strands-box-cli -p strands-box -p strands-box-containment --bin box --bin strands-box --bin strands-box-sock-alias --bin strands-box-contain-trampoline
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add "$TARGET"
+      - name: Build box and helpers for arm64
+        run: cargo build --locked --target "$TARGET" -p strands-box-cli -p strands-box -p strands-box-containment --bin box --bin strands-box --bin strands-box-sock-alias --bin strands-box-contain-trampoline
       - name: Pack the build
         run: |
+          out="target/$TARGET/debug"
           build="$RUNNER_TEMP/box-build"
           mkdir -p "$build"
-          cp target/debug/box target/debug/strands-box target/debug/strands-box-sock-alias \
-            target/debug/strands-box-contain-trampoline "$build/"
+          cp "$out/box" "$out/strands-box" "$out/strands-box-sock-alias" \
+            "$out/strands-box-contain-trampoline" "$build/"
+          file "$build"/*
+          for b in "$build"/box "$build"/strands-box*; do codesign -dv "$b" 2>&1 | grep -E "Signature|flags" || true; done
           cp -R resources "$build/resources"
-          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/box-macos-$(uname -m).tar.gz" -C "$build" .
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/box-macos-arm64.tar.gz" -C "$build" .
       - name: Upload the build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: box-build-${{ matrix.runner }}-${{ github.sha }}
-          path: ${{ runner.temp }}/box-macos-*.tar.gz
+          name: box-build-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/box-macos-arm64.tar.gz
           if-no-files-found: error
           retention-days: 7
