@@ -239,7 +239,7 @@ impl Update {
     }
 }
 
-/// One part of a copy in storage, as the box left it: a file, a kept value, or an MCP server.
+/// The copy of one file in storage, as the box left it.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Copy {
     Missing,
@@ -256,16 +256,18 @@ pub(crate) enum Step {
     Same,
     /// The box changed its copy and the host did not, so the box's edit stays.
     Kept,
-    /// With no record, the copy differs from the host; it stays, and the record takes the host.
+    /// With no record, the copy holds a part that differs from the host's; it stays, and the
+    /// record takes the host.
     Adopted,
-    /// The host changed and the copy holds what `box` last copied, so the host's part comes in.
+    /// The host changed and the copy holds what `box` last copied, or with no record the copy
+    /// lacks the part, so the host's part comes in.
     Copied,
     /// The host and the box both changed the part, so the host's part replaces the box's edit.
     Replaced,
 }
 
 /// The step for one part, from the host's part now (`None` when the host lacks it), what `box`
-/// last copied (`None` with no record, `Some(None)` when the host lacked it then), and the copy.
+/// last copied (`None` with no record, `Some(None)` when `box` copied nothing there), and the copy.
 pub(crate) fn step(host: Option<&Entry>, last: Option<Option<&Entry>>, copy: &Copy) -> Step {
     let held = |entry: Option<&Entry>| match (entry, copy) {
         (None, Copy::Missing) => true,
@@ -1314,6 +1316,22 @@ mod tests {
         fixture.write(".claude/CLAUDE.md", "host 2");
         fixture.run(&file);
         assert_eq!(fixture.read("config/CLAUDE.md"), "host 2");
+    }
+
+    #[test]
+    fn a_file_the_host_gains_after_a_copy_with_no_record_comes_in() {
+        let fixture = Fixture::new();
+        fixture.write(".claude/rules/old.md", "old");
+        fixture.run(&fixture.row(".claude/rules", "config/rules", false));
+        fixture.write(".claude/rules/new.md", "new");
+
+        assert_eq!(
+            fixture
+                .run(&fixture.row(".claude/rules", "config/rules", true))
+                .synced,
+            ["updated config/rules/new.md from ~/.claude/rules"]
+        );
+        assert_eq!(fixture.read("config/rules/new.md"), "new");
     }
 
     #[test]
