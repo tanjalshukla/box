@@ -432,6 +432,7 @@ pub(crate) struct Source {
     pub(crate) active: bool,
     pub(crate) file: PathBuf,
     pub(crate) kind: Format,
+    pub(crate) reader: Reader,
     pub(crate) key: Vec<String>,
     /// What each harness field holds, by field.
     pub(crate) env_var_locations: BTreeMap<String, Role>,
@@ -488,7 +489,8 @@ pub struct Detected {
     pub variables: Vec<String>,
     /// The names in a stdio server's `env`, and each variable filled in in its `command`.
     pub env: Vec<String>,
-    /// Each variable the server's configuration sets that the box sets itself, with the reason.
+    /// Each variable the server's configuration sets that the box sets itself, or header its copy
+    /// leaves out, with the reason.
     pub dropped: Vec<(String, String)>,
     /// Each variable of a stdio server whose value holds options, which `box` does not read.
     pub options: Vec<String>,
@@ -675,21 +677,117 @@ impl Servers {
     }
 }
 
-/// How a source file is read. A pack names no reader yet, so each source takes the generic one.
-#[derive(Debug, Clone, Copy)]
-enum Reader {
+/// How a source file is read: by its row's `kind`, `key`, and roles, or in the format of one
+/// harness, which the row names in `format`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Reader {
+    #[default]
     Generic,
+    /// OpenCode's `opencode.json` and `opencode.jsonc`, in both of its shapes.
+    OpenCode,
 }
 
 impl Reader {
-    fn for_source(_source: &Source) -> Self {
-        Self::Generic
+    /// Each harness format, by the name a row writes in `format`.
+    pub(crate) const NAMES: &[(&str, Reader)] = &[("opencode", Reader::OpenCode)];
+
+    /// The format `name` names.
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map(|(_, reader)| *reader)
+    }
+
+    /// The keys of the agent's copy that hold the servers.
+    pub(crate) fn target_key(self) -> Vec<String> {
+        match self {
+            Self::Generic => Vec::new(),
+            Self::OpenCode => crate::mcp_opencode::TARGET_KEY.map(String::from).to_vec(),
+        }
+    }
+
+    /// What each field of a server holds, as the generic reader names the fields.
+    pub(crate) fn roles(self) -> BTreeMap<String, Role> {
+        match self {
+            Self::Generic => BTreeMap::new(),
+            Self::OpenCode => [
+                ("command", Role::References),
+                ("args", Role::References),
+                ("env", Role::References),
+                ("headers", Role::HeaderReferences),
+            ]
+            .into_iter()
+            .map(|(field, role)| (field.to_string(), role))
+            .collect(),
+        }
+    }
+
+    /// How the harness writes a variable in a string.
+    pub(crate) fn syntax(self) -> Option<Syntax> {
+        match self {
+            Self::Generic => None,
+            Self::OpenCode => Some(
+                Syntax::new(&[crate::mcp_opencode::VARIABLE.to_string()], None)
+                    .expect("OpenCode's variable holds NAME once"),
+            ),
+        }
+    }
+
+    /// The parsed `text` of a file in the format `kind`.
+    fn parse(self, kind: Format, text: &str) -> Result<Value, String> {
+        match self {
+            Self::Generic => kind.parse(text),
+            Self::OpenCode => crate::jsonc::to_json(text)
+                .and_then(|json| serde_json::from_str(&json).map_err(|error| error.to_string()))
+                .map_err(|error| format!("not JSONC: {error}")),
+        }
+    }
+
+    /// The fields of `server` as the generic reader reads them.
+    fn generic(self, server: &Value) -> Value {
+        match self {
+            Self::Generic => server.clone(),
+            Self::OpenCode => crate::mcp_opencode::generic(server),
+        }
+    }
+
+    /// Why `box` declares no `server`, when the harness reads one of its values in a way `box`
+    /// does not.
+    fn unread(self, server: &Value) -> Option<String> {
+        match self {
+            Self::Generic => None,
+            Self::OpenCode => crate::mcp_opencode::unread(server),
+        }
+    }
+
+    /// Each value of a declared `server` that the agent's copy leaves out, with the reason.
+    fn withheld(self, server: &Value) -> Vec<(String, String)> {
+        match self {
+            Self::Generic => Vec::new(),
+            Self::OpenCode => crate::mcp_opencode::withheld(server),
+        }
+    }
+
+    /// Whether the agent's copy of a server that `box` skips keeps the values its source writes in
+    /// its environment.
+    fn copies_written_env(self) -> bool {
+        self == Self::Generic
+    }
+
+    /// The agent's copy of `server`, from `generic`, its fields after the import's edits.
+    fn copy(self, server: &Value, generic: Value) -> Value {
+        match self {
+            Self::Generic => generic,
+            Self::OpenCode => crate::mcp_opencode::copy(server, &generic),
+        }
     }
 
     /// Each server under the keys `path` in `document`, by name, or why the keys do not name a
     /// server table.
     fn servers(self, document: &Value, path: &[String]) -> Result<Vec<(String, Value)>, String> {
         match self {
+            Self::OpenCode => crate::mcp_opencode::servers(document),
             Self::Generic => {
                 let mut value = document;
                 for key in path {
@@ -855,7 +953,12 @@ struct Candidate {
 /// One selected host entry and the source fields that supply its environment.
 struct Import {
     target: Target,
+    /// The entry's fields as the generic reader names them, which the import edits.
     value: Value,
+    /// The entry as its source writes it.
+    entry: Value,
+    /// The reader that writes the agent's copy from `entry`.
+    reader: Reader,
     env_fields: Vec<String>,
     /// The syntax that marks a variable in `command` and in `args`.
     command_syntax: Option<Syntax>,
@@ -903,7 +1006,8 @@ pub(crate) fn detect(
 ) -> Servers {
     let mut servers = Servers::default();
     let mut found: BTreeMap<String, Found> = BTreeMap::new();
-    let mut documents: BTreeMap<(PathBuf, Format), Result<Value, Reading>> = BTreeMap::new();
+    let mut documents: BTreeMap<(PathBuf, Format, Reader), Result<Value, Reading>> =
+        BTreeMap::new();
     for row in rows {
         if let Some(target) = &row.target
             && !servers.targets.contains(target)
@@ -941,22 +1045,32 @@ pub(crate) fn detect(
         });
     let mut imports = BTreeMap::new();
     let mut candidates = Vec::new();
-    for (name, Found(source, value, roles, syntax, target)) in found {
-        let converted = convert(
-            &value,
-            &roles,
-            syntax.as_ref(),
-            sources,
-            context,
-            path_reach.as_deref(),
-            launchers,
-        );
+    for (name, Found(source, entry, roles, syntax, target, reader)) in found {
+        let value = reader.generic(&entry);
+        let converted = match reader.unread(&entry) {
+            Some(reason) => Err(reason),
+            None => convert(
+                &value,
+                &roles,
+                syntax.as_ref(),
+                sources,
+                context,
+                path_reach.as_deref(),
+                launchers,
+            )
+            .map(|mut converted| {
+                converted.dropped.extend(reader.withheld(&entry));
+                converted
+            }),
+        };
         if let Some(target) = target {
             imports.insert(
                 name.clone(),
                 Import {
                     target,
                     value,
+                    entry,
+                    reader,
                     env_fields: roles
                         .iter()
                         .filter_map(|(field, role)| {
@@ -1395,6 +1509,7 @@ pub(crate) fn detect(
                 fields.insert("command".into(), Value::String(program));
             }
         } else if declared.contains(&name)
+            && import.reader.copies_written_env()
             && carries_env(&import)
             && let Some(skip) = servers.skipped.iter_mut().find(|skip| skip.name == name)
         {
@@ -1408,7 +1523,8 @@ pub(crate) fn detect(
             .iter_mut()
             .find(|config| config.target == import.target)
         {
-            config.servers.insert(name, import.value);
+            let copy = import.reader.copy(&import.entry, import.value);
+            config.servers.insert(name, copy);
         }
     }
     servers
@@ -1509,33 +1625,35 @@ fn program_name(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
 }
 
-/// One server as a source holds it: the file, the server's fields, and the row's roles.
+/// One server as a source holds it: the file, the server's fields, the row's roles, and the
+/// reader that read it.
 struct Found(
     PathBuf,
     Value,
     BTreeMap<String, Role>,
     Option<Syntax>,
     Option<Target>,
+    Reader,
 );
 
 /// Read one source into `found`, where a later server replaces an earlier one of its name. Each
-/// file is read and parsed once, in `documents`.
+/// file is read and parsed once for each reader, in `documents`.
 fn read(
     row: &Source,
-    documents: &mut BTreeMap<(PathBuf, Format), Result<Value, Reading>>,
+    documents: &mut BTreeMap<(PathBuf, Format, Reader), Result<Value, Reading>>,
     found: &mut BTreeMap<String, Found>,
 ) -> Reading {
     if let Some(reason) = &row.refused {
         return Reading::NotRead(reason.clone());
     }
     let document = documents
-        .entry((row.file.clone(), row.kind))
-        .or_insert_with(|| parse(&row.file, row.kind));
+        .entry((row.file.clone(), row.kind, row.reader))
+        .or_insert_with(|| parse(&row.file, row.kind, row.reader));
     let document = match document {
         Ok(document) => &*document,
         Err(reading) => return reading.clone(),
     };
-    match Reader::for_source(row).servers(document, &row.key) {
+    match row.reader.servers(document, &row.key) {
         Ok(listed) => {
             for (name, server) in listed {
                 found.insert(
@@ -1546,6 +1664,7 @@ fn read(
                         row.env_var_locations.clone(),
                         row.env_var_syntax.clone(),
                         row.target.clone(),
+                        row.reader,
                     ),
                 );
             }
@@ -1556,13 +1675,14 @@ fn read(
 }
 
 /// The parsed text of `file` in the format `kind`, or what a run does instead of reading it.
-fn parse(file: &Path, kind: Format) -> Result<Value, Reading> {
+fn parse(file: &Path, kind: Format, reader: Reader) -> Result<Value, Reading> {
     let text = match crate::files::read_regular(file) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(Reading::Absent),
         Err(error) => return Err(Reading::NotRead(format!("box cannot read it: {error}"))),
     };
-    kind.parse(&text)
+    reader
+        .parse(kind, &text)
         .map_err(|reason| Reading::NotRead(format!("it is {reason}")))
 }
 
@@ -1599,7 +1719,8 @@ struct Converted {
     variables: Vec<String>,
     /// The names in a stdio server's `env`, and each variable filled in in its `command`.
     env: Vec<String>,
-    /// Each variable left out of a stdio server's `env`, with the reason.
+    /// Each variable left out of a stdio server's `env`, or header left out of its copy, with the
+    /// reason.
     dropped: Vec<(String, String)>,
     /// Each variable in a stdio server's `env` whose value holds options.
     options: Vec<String>,
@@ -3222,6 +3343,7 @@ mod tests {
             } else {
                 Format::Json
             },
+            reader: Reader::Generic,
             key: key.iter().map(|key| key.to_string()).collect(),
             env_var_locations: BTreeMap::new(),
             env_var_syntax: None,
@@ -8130,5 +8252,255 @@ mod tests {
             ]
         );
         assert!(servers.dropped_lines(&host.home()).is_empty());
+    }
+
+    // --- the OpenCode format ---
+
+    /// A row in OpenCode's format that reads `file`, with the agent's copy in storage.
+    fn opencode(host: &Host, file: &Path) -> Source {
+        let reader = Reader::OpenCode;
+        Source {
+            target: Some(Target {
+                path: host
+                    .home()
+                    .join(".strands/box/storage/config/opencode/opencode.json"),
+                kind: Format::Json,
+                key: reader.target_key(),
+            }),
+            active: true,
+            file: file.to_path_buf(),
+            kind: Format::Json,
+            reader,
+            key: Vec::new(),
+            env_var_locations: reader.roles(),
+            env_var_syntax: reader.syntax(),
+            refused: None,
+        }
+    }
+
+    /// The agent's copy of each server that `servers` read, as one JSON table.
+    fn copied(servers: &Servers) -> serde_json::Value {
+        serde_json::Value::Object(servers.configs[0].servers.clone())
+    }
+
+    #[test]
+    fn opencode_reads_both_shapes_of_a_jsonc_file_as_opencode_merges_them() {
+        let mut host = Host::new();
+        host.program("bin/tool", "/bin/sh");
+        host.set = vec![("HOST_KEY", "host-key")];
+        let file = host.file(
+            ".config/opencode/opencode.jsonc",
+            r#"{
+  // The legacy shape, as OpenCode's guide writes it.
+  "mcp": {
+    "legacy": {"type": "local", "command": ["tool", "--legacy"], "environment": {"KEY": "legacy-key"},
+      "enabled": true, "timeout": 7, "unknown": "dropped as OpenCode drops it"},
+    "timeout": {"catalog": 3000},
+    "switch-only": {"enabled": false},
+    "both": {"type": "local", "command": ["tool", "--both-legacy"]},
+    /* The current shape, as `opencode mcp add` writes it. */
+    "servers": {
+      "current": {"type": "local", "command": ["tool", "--current"],
+        "environment": {"KEY": "{env:HOST_KEY}"}, "codemode": false,},
+      "both": {"type": "local", "command": ["tool", "--both-current"], "disabled": true},
+    },
+  },
+}"#,
+        );
+        let mut mcp = toml::Table::new();
+        let servers = host.detect(&[opencode(&host, &file)], &mut mcp);
+        assert_eq!(
+            reasons(&servers),
+            [("both", "is turned off (disabled = true)")]
+        );
+        assert_eq!(
+            mcp.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["current", "legacy"]
+        );
+        assert_eq!(
+            mcp["legacy"]["command"],
+            toml::Value::from(vec!["tool", "--legacy"])
+        );
+        assert_eq!(mcp["legacy"]["env"]["KEY"].as_str(), Some("legacy-key"));
+        assert_eq!(mcp["current"]["env"]["KEY"].as_str(), Some("host-key"));
+        assert_eq!(
+            copied(&servers),
+            serde_json::json!({
+                "legacy": {"type": "local", "command": ["tool", "--legacy"], "disabled": false, "timeout": 7},
+                "both": {"type": "local", "command": ["tool", "--both-current"], "disabled": true},
+                "current": {"type": "local", "command": ["tool", "--current"], "codemode": false},
+            })
+        );
+    }
+
+    #[test]
+    fn an_opencode_entry_that_opencode_refuses_hides_no_earlier_server() {
+        let host = Host::new();
+        host.program("bin/tool", "/bin/sh");
+        let json = host.file(
+            ".config/opencode/opencode.json",
+            r#"{"mcp": {"servers": {
+                "kept": {"type": "local", "command": ["tool", "--kept"]},
+                "off": {"type": "local", "command": ["tool", "--off"]}
+            }}}"#,
+        );
+        let jsonc = host.file(
+            ".config/opencode/opencode.jsonc",
+            r#"{"mcp": {
+                "kept": {"enabled": false},
+                "off": {"type": "local", "command": ["tool", "--off"], "enabled": false},
+                "servers": {
+                    "kept": {"type": "local", "command": ["tool", "--other"], "timeout": -1},
+                    "string": {"type": "local", "command": "tool"},
+                    "typeless": {"command": ["tool"]}
+                }
+            }}"#,
+        );
+        let mut mcp = toml::Table::new();
+        let servers = host.detect(&[opencode(&host, &json), opencode(&host, &jsonc)], &mut mcp);
+        assert_eq!(mcp.keys().map(String::as_str).collect::<Vec<_>>(), ["kept"]);
+        assert_eq!(
+            mcp["kept"]["command"],
+            toml::Value::from(vec!["tool", "--kept"])
+        );
+        assert_eq!(
+            reasons(&servers),
+            [("off", "is turned off (disabled = true)")]
+        );
+        assert_eq!(
+            copied(&servers)
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["kept", "off"]
+        );
+    }
+
+    #[test]
+    fn opencode_copy_holds_no_value_written_in_environment_headers_or_oauth() {
+        let mut host = Host::new();
+        host.program("bin/tool", "/bin/sh");
+        host.set = vec![("TOKEN", "real-token"), ("PLAIN_TOKEN", "plain-token")];
+        let file = host.file(
+            ".config/opencode/opencode.json",
+            r#"{"mcp": {
+                "local": {"type": "local", "command": ["tool"], "environment": {"KEY": "pasted-local-key"}},
+                "runtime": {"type": "local", "command": ["node", "server.js"], "environment": {
+                    "KEY": "pasted-runtime-key", "MIXED": "x-{env:ONLY}", "REFERENCE": "{env:ONLY}"}},
+                "remote": {"type": "remote", "url": "https://api.example.com/mcp", "headers": {
+                    "Authorization": "Bearer {env:TOKEN}", "X-Client": "opencode", "X-Api-Key": "pasted-header-key"}},
+                "plain": {"type": "remote", "url": "http://plain.example.com/mcp", "headers": {
+                    "Authorization": "Bearer {env:PLAIN_TOKEN}", "X-Secret": "pasted-plain-key"}},
+                "signed": {"type": "remote", "url": "https://oauth.example.com/mcp",
+                    "oauth": {"clientId": "public-id", "clientSecret": "pasted-client-secret"}}
+            }}"#,
+        );
+        let mut mcp = toml::Table::new();
+        let servers = host.detect(&[opencode(&host, &file)], &mut mcp);
+        assert_eq!(
+            mcp.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["local", "remote"]
+        );
+        assert_eq!(
+            mcp["local"]["env"]["KEY"].as_str(),
+            Some("pasted-local-key")
+        );
+        assert_eq!(mcp["remote"]["secret"]["ref"].as_str(), Some("env://TOKEN"));
+        assert_eq!(
+            reasons(&servers)
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>(),
+            ["plain", "runtime", "signed"]
+        );
+        assert!(
+            reasons(&servers)[2]
+                .1
+                .starts_with("its oauth holds a client secret"),
+            "{:?}",
+            reasons(&servers)
+        );
+        assert_eq!(
+            copied(&servers),
+            serde_json::json!({
+                "local": {"type": "local", "command": ["tool"]},
+                "plain": {"type": "remote", "url": "http://plain.example.com/mcp",
+                    "headers": {"Authorization": "Bearer {env:PLAIN_TOKEN}"}},
+                "remote": {"type": "remote", "url": "https://api.example.com/mcp",
+                    "headers": {"Authorization": "Bearer {env:TOKEN}"}},
+                "runtime": {"type": "local", "command": ["node", "server.js"],
+                    "environment": {"REFERENCE": "{env:ONLY}"}},
+                "signed": {"type": "remote", "url": "https://oauth.example.com/mcp",
+                    "oauth": {"client_id": "public-id"}},
+            })
+        );
+        let dropped: Vec<String> = servers
+            .dropped_lines(&host.home())
+            .into_iter()
+            .map(|(variable, name, _, _)| format!("{name}: {variable}"))
+            .collect();
+        assert_eq!(
+            dropped,
+            ["remote: header X-Client", "remote: header X-Api-Key"]
+        );
+    }
+
+    #[test]
+    fn opencode_skips_a_server_whose_values_box_reads_otherwise() {
+        let mut host = Host::new();
+        host.program("bin/tool", "/bin/sh");
+        host.set = vec![("A", "a")];
+        let file = host.file(
+            ".config/opencode/opencode.json",
+            r#"{"mcp": {"servers": {
+                "moved": {"type": "local", "command": ["tool", "--moved"], "cwd": "/srv"},
+                "resting": {"type": "local", "command": ["tool"], "cwd": "/srv", "disabled": true},
+                "filed": {"type": "local", "command": ["tool", "--filed"], "environment": {"KEY": "{file:~/.key}"}},
+                "defaulted": {"type": "local", "command": ["tool", "--defaulted"], "environment": {"KEY": "{env:A:-b}"}},
+                "../escape": {"type": "local", "command": ["tool", "--escape"]},
+                "relative": {"type": "local", "command": ["../tool"]},
+                "shell": {"type": "local", "command": ["sh", "-c", "tool"]}
+            }}}"#,
+        );
+        let mut mcp = toml::Table::new();
+        let servers = host.detect(&[opencode(&host, &file)], &mut mcp);
+        assert!(mcp.is_empty(), "{mcp:?}");
+        let reasons = reasons(&servers);
+        for (name, start) in [
+            ("../escape", "its name holds a character"),
+            ("defaulted", "writes {env:...} around text"),
+            ("filed", "reads a file with {file:...}"),
+            ("moved", "sets cwd"),
+            ("relative", "runs ../tool, a relative path"),
+            ("resting", "is turned off (disabled = true)"),
+            ("shell", "runs sh, which the box does not start"),
+        ] {
+            assert!(
+                reasons
+                    .iter()
+                    .any(|(skipped, reason)| *skipped == name && reason.starts_with(start)),
+                "{name}: {reasons:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_opencode_file_that_is_not_jsonc_holds_no_server() {
+        let host = Host::new();
+        let file = host.file(
+            ".config/opencode/opencode.jsonc",
+            "{\"mcp\": {\"servers\": {}}} /* no end",
+        );
+        let mut mcp = toml::Table::new();
+        let servers = host.detect(&[opencode(&host, &file)], &mut mcp);
+        assert_eq!(
+            servers.unread_lines(&host.home()),
+            [(
+                "~/.config/opencode/opencode.jsonc".to_string(),
+                "it is not JSONC: a comment has no closing */".to_string()
+            )]
+        );
     }
 }
