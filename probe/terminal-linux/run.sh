@@ -76,9 +76,12 @@ cp "$BIN/strands-box-sock-alias" "$A/bash"
 { echo '$ bash -l   (bash = the box Shell alias)'; "$A/bash" -l < /dev/null; echo "exit $?";
   echo '$ bash -lc true'; "$A/bash" -lc true < /dev/null; echo "exit $?"; } > "$OUT/5-alias-login-shell.txt" 2>&1
 # 6. The real panel: OpenCode's interface in a box, a scripted reply, then /terminal and a command.
-E2E_MODE=standalone python3 -I "$GITHUB_WORKSPACE/probe/opencode-e2e/e2e.py" run "$OUT/6-panel-in-box" terminal \
+E2E_MODE=standalone strace -f -qq -e trace=execve,openat -e signal=none -o "$RUNNER_TEMP/strace-panel.txt" \
+  python3 -I "$GITHUB_WORKSPACE/probe/opencode-e2e/e2e.py" run "$OUT/6-panel-in-box" terminal \
   > "$OUT/6-panel-in-box.txt" 2>&1
 echo "e2e exit $?" >> "$OUT/6-panel-in-box.txt"
+grep -E 'opencode-pty|ptmx|/dev/pts' "$RUNNER_TEMP/strace-panel.txt" | head -200 > "$OUT/6-strace-panel-calls.txt"
+wc -l < "$RUNNER_TEMP/strace-panel.txt" > "$OUT/6-strace-size.txt"
 
 # 6b. The control: the same interface outside any box, with the scripted model on 127.0.0.1 and SHELL=/bin/bash.
 C=$RUNNER_TEMP/panel-control

@@ -76,6 +76,8 @@ if alive:
     info["exit_after_quit_secs"] = round(time.time() - quit_at, 1) if status["exited"] is not None else None
     if status["exited"] is None:
         for sig in (signal.SIGTERM, signal.SIGKILL):
+            if status["exited"] is not None:
+                break
             try:
                 os.kill(pid, sig)
             except OSError:
