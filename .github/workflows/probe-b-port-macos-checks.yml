@@ -1,7 +1,9 @@
 # Probe, never a PR: the per-package checks on macOS, where the agent's loopback ports are grants and the box
-# holds [::1]. Linux CI cannot compile that code. Dispatch only, so it never adds to the macOS queue on a push.
+# holds [::1]. Linux CI cannot compile that code. Runs on a push to its own branch only.
 name: "Probe: own-port checks, macOS"
 on:
+  push:
+    branches: ["probe/b-port-macos-checks"]
   workflow_dispatch:
 permissions:
   contents: read

@@ -9,6 +9,7 @@ permissions:
   contents: read
 jobs:
   probe:
+    if: ${{ github.ref_name != 'probe/b-port-macos-checks' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:

@@ -10,7 +10,7 @@ permissions:
 jobs:
   probe:
     # The mutants' branch shows its failures on Linux; macOS runners are scarce.
-    if: ${{ github.ref_name != 'probe/b-port-mutants' }}
+    if: ${{ github.ref_name != 'probe/b-port-mutants' && github.ref_name != 'probe/b-port-macos-checks' }}
     runs-on: macos-latest
     timeout-minutes: 75
     env:
