@@ -276,9 +276,13 @@ impl Request {
 /// A run's password, 32 random bytes in URL-safe base64, which never leaves this process tree.
 fn password() -> Result<String, String> {
     let mut bytes = [0_u8; PASSWORD_BYTES];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut source| source.read_exact(&mut bytes))
-        .map_err(|error| format!("reading /dev/urandom for the server's password: {error}"))?;
+    // getentropy(2), not /dev/urandom: this runs in the agent's sandbox, and the macOS agent
+    // profile grants no read of /dev/urandom.
+    // SAFETY: a writable buffer of PASSWORD_BYTES bytes, within getentropy's 256-byte limit.
+    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
+        let error = std::io::Error::last_os_error();
+        return Err(format!("drawing the server's password: {error}"));
+    }
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
