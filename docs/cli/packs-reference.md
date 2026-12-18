@@ -18,6 +18,7 @@ of a pack is in a table, and the file starts with `[pack]`.
 | `[requires]` | Every pack. | What the pack needs of the `box` that reads it, such as its oldest version. See [`[requires]`](profiles-reference.md#requires). |
 | `[inputs.<name>]` | Every pack. | The [inputs](#inputs) the pack declares. |
 | `[run]` | Agent and tool packs. | How the program starts: an [agent pack's](#an-agent-packs-run) or a [tool pack's](#tool-packs) keys. |
+| `[own-server]` | Agent packs. | How the agent's program also runs as the server that the agent calls. See [The agent's own server](#the-agents-own-server). |
 | `[env]`, `[filesystem]` | Agent and tool packs. | The program's variables and the files it can reach, as in [The `[agent]` table](profiles-reference.md#the-agent-table). |
 | `[storage]`, `[[storage.files]]` | Every pack. In a tool pack, the tool's own storage. | The agent's [storage](#storage), or a [tool's](#give-a-tool-its-own-storage). |
 | `[[storage.hooks]]` | Agent and support packs. | Your hooks, [imported](#import-hooks-storagehooks) into a copy in storage. |
@@ -67,6 +68,35 @@ A pack can select [incoming storage mounts](profiles-reference.md#incoming-stora
 in its process's `[filesystem] receive_mounts` list. These selections add to the profile's list
 for that process and grant no access. Guard the setting with `when = "linux"` when the pack
 also runs on macOS.
+
+### The agent's own server
+
+Some agents are a client of their own server: the agent's program runs a second time as a server
+on the loopback, and the agent calls it over HTTP. `[own-server]` tells `box` how. For each run,
+`box` picks a loopback port that no program holds, gives the agent that one port, and starts the
+server first. The agent starts once the server says it serves that port, and the two end together.
+
+```toml
+[own-server]
+arguments = ["serve", "--stdio"]
+port-flag = "--port"
+ready-key = "url"
+client-flag = "--server"
+password-variable = "OPENCODE_PASSWORD"
+```
+
+| Key | What it does |
+| --- | --- |
+| `arguments` | The arguments that start the agent's program as its server. `box` adds `port-flag` and the port after them. |
+| `port-flag` | The server's flag that takes the port, such as `--port`. |
+| `ready-key` | The server's first line on standard output is a JSON object, and this key holds the URL it serves, such as `{"url":"http://127.0.0.1:50123"}`. Any other first line, or none, stops the run with exit status 3, and the agent never starts. |
+| `client-flag` | The agent's flag that takes the server's URL. `box` puts it and the URL after the agent's program. |
+| `password-variable` | The variable that holds a new random password for each run, which `box` gives to the server and the agent and to nothing else. It cannot be `HOME`, `PATH`, `SHELL`, `TMPDIR`, or a name that Box Core sets. |
+
+Each key is required and holds literal text, with no placeholders. When the agent exits, the
+server's standard input closes, which tells it to stop. When the server exits first, `box` ends the
+agent at once and the run exits with status 4. On macOS the port is on the Mac's loopback, so
+another program can call it; the server's password is what keeps such a caller out.
 
 ## `[pack]`
 
