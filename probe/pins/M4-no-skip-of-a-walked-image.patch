@@ -1,0 +1,13 @@
+diff --git a/crates/containment/src/backend/linux/namespace/view.rs b/crates/containment/src/backend/linux/namespace/view.rs
+index 1e68889e..6b369b96 100644
+--- a/crates/containment/src/backend/linux/namespace/view.rs
++++ b/crates/containment/src/backend/linux/namespace/view.rs
+@@ -1870,7 +1870,7 @@ fn collect_elf_dependencies(
+         origin: executable.parent().map(Path::to_path_buf),
+         restricted,
+     };
+-    if walked_images.contains(&walked_image) {
++    if false && walked_images.contains(&walked_image) {
+         return Ok(dependencies);
+     }
+     let mut pending =

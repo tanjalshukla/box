@@ -32,6 +32,14 @@ case_of missing-read-names-every-link strands-box-containment --lib \
   a_missing_read_names_every_hard_link_of_the_image M2-record-a-walk-with-a-missing-read.patch
 case_of ended-input-sent-at-once strands-box "--bin=strands-box-sock-alias" \
   ended_input_is_sent_without_the_coalescing_wait M3-the-old-coalescing-sleep.patch
+case_of second-name-not-walked strands-box-containment --lib \
+  a_hard_link_in_the_same_directory_is_walked_once M4-no-skip-of-a-walked-image.patch
+case_of second-name-not-walked-record strands-box-containment --lib \
+  a_hard_link_in_the_same_directory_is_walked_once M5-no-walk-recorded.patch
+case_of window-deadline strands-box "--bin=strands-box-sock-alias" \
+  writes_inside_the_window_go_out_together_while_the_input_stays_open M6-no-deadline-on-more-input.patch
+case_of window-merges strands-box "--bin=strands-box-sock-alias" \
+  writes_inside_the_window_go_out_together_while_the_input_stays_open M7-the-window-closes-at-once.patch
 cat "$SUMMARY"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && { echo "## Pins for the perf PRs"; echo; sed 's/^/- /' "$SUMMARY"; } >> "$GITHUB_STEP_SUMMARY"
 exit $status

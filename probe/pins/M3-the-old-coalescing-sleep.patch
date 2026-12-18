@@ -1,5 +1,5 @@
 diff --git a/crates/box/src/bin/strands-box-sock-alias.rs b/crates/box/src/bin/strands-box-sock-alias.rs
-index 05714f52..fa919bda 100644
+index 074f9943..ecb26d73 100644
 --- a/crates/box/src/bin/strands-box-sock-alias.rs
 +++ b/crates/box/src/bin/strands-box-sock-alias.rs
 @@ -310,16 +310,18 @@ async fn pump_input(

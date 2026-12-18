@@ -1,13 +1,13 @@
 diff --git a/crates/containment/src/backend/linux/namespace/view.rs b/crates/containment/src/backend/linux/namespace/view.rs
-index 74be94e1..9116ab4a 100644
+index 1e68889e..75e68589 100644
 --- a/crates/containment/src/backend/linux/namespace/view.rs
 +++ b/crates/containment/src/backend/linux/namespace/view.rs
-@@ -1858,7 +1858,7 @@ fn collect_elf_dependencies(
-     let walked_image = (
-         opened.dev(),
-         opened.ino(),
--        executable.parent().map(Path::to_path_buf),
-+        None::<PathBuf>,
+@@ -1867,7 +1867,7 @@ fn collect_elf_dependencies(
+     let walked_image = WalkedImage {
+         device: opened.dev(),
+         inode: opened.ino(),
+-        origin: executable.parent().map(Path::to_path_buf),
++        origin: None,
          restricted,
-     );
+     };
      if walked_images.contains(&walked_image) {

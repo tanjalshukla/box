@@ -1,0 +1,13 @@
+diff --git a/crates/box/src/bin/strands-box-sock-alias.rs b/crates/box/src/bin/strands-box-sock-alias.rs
+index 074f9943..b91dabf5 100644
+--- a/crates/box/src/bin/strands-box-sock-alias.rs
++++ b/crates/box/src/bin/strands-box-sock-alias.rs
+@@ -314,7 +314,7 @@ async fn pump_input(
+             other => last = Some(other),
+         }
+         // A short wait merges a writer's small writes into one frame; the input's end cuts it short.
+-        let coalesced = tokio::time::Instant::now() + INPUT_COALESCE_WAIT;
++        let coalesced = tokio::time::Instant::now();
+         while last.is_none() && pending.len() < MAX_CHUNK_BYTES {
+             match tokio::time::timeout_at(coalesced, events.recv()).await {
+                 Ok(Some(InputEvent::Data(bytes))) => pending.extend(bytes),
