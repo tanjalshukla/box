@@ -19,6 +19,24 @@ program = "opencode"
 search = [{ env = "PATH" }]
 installation = ["npm"]
 
+# OpenCode's global configuration folder: OPENCODE_CONFIG_DIR, else ~/.config/opencode
+# (util/src/global.ts). XDG_CONFIG_HOME also moves it, which this draft does not follow yet.
+[inputs.opencode.config]
+description = "The host OpenCode configuration folder."
+from = "env:OPENCODE_CONFIG_DIR"
+default = "${{ home }}/.config/opencode"
+
+[inputs.opencode.import-mcp]
+description = "Import your MCP servers from your OpenCode configuration?"
+type = "bool"
+default = false
+warning = """Includes servers you add later.
+Local servers run in the box with keys from their settings and your environment.
+A server variable that names a library folder or runtime options can load code.
+If it points where the agent can write, the agent's code runs with the server's keys.
+Remote servers' hosts become reachable.
+The agent's copy keeps no value your file writes in environment or headers; write a key as {env:NAME}."""
+
 # OpenCode is one Bun program file that packs its native libraries: OpenTUI's, the file finder's, the
 # file watcher's, the terminal's, and iroh's. Bun copies each one to BUN_TMPDIR before it maps it,
 # and the agent may not map code from a folder it can write, so without this the full-screen
@@ -76,3 +94,19 @@ HOME = "${{ storage.home }}"
 [filesystem]
 read = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
 exec = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
+
+# Your MCP servers in OpenCode's global configuration, both files OpenCode reads there, in the
+# order it reads them, so a server in opencode.jsonc replaces one of its name in opencode.json.
+# box declares each one the box can run, and lists each one it skips. A project's opencode.json
+# stays out: it lies in the workspace, where the box can write.
+[[mcp-servers]]
+format = "opencode"
+file = "${{ inputs.opencode.config }}/opencode.json"
+target = "config/opencode/opencode.json"
+when = { variable = "inputs.opencode.import-mcp", equals = "true" }
+
+[[mcp-servers]]
+format = "opencode"
+file = "${{ inputs.opencode.config }}/opencode.jsonc"
+target = "config/opencode/opencode.json"
+when = { variable = "inputs.opencode.import-mcp", equals = "true" }
