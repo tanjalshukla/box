@@ -858,6 +858,7 @@ class Journeys:
 
     def standalone_two_boxes(self, d):
         t0, ports, runs, servers = time.time(), {}, {}, {}
+        write_state("ports.json", "{}")  # the scripted model waits until both ports are in it
         for side, profile in (("a", PROFILE), ("b", PROFILE_B)):
             before = set(standalone_servers())
             runs[side] = self.start_prompt(f"adv-two-boxes-{side}", d, side, profile)

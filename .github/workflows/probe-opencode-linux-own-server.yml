@@ -44,7 +44,9 @@ jobs:
       - name: Install OpenCode 2.6.1
         run: npm i --prefix "$RUNNER_TEMP/oc" @opencode/cli@2.6.1
       - name: Journeys
-        run: bash probe/opencode-e2e/ci.sh
+        # Rerun of the one journey that the first standalone run could not judge (box a fetched before
+        # box b's port was known).
+        run: bash probe/opencode-e2e/ci.sh adv-two-boxes
       - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

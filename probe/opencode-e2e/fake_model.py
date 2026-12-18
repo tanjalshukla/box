@@ -35,12 +35,18 @@ def own_port():
         return "1"
 
 
-def other_port(me):
-    try:
-        ports = json.load(open(f"{STATE}/ports.json"))
-        return str(ports["b" if me == "a" else "a"])
-    except (OSError, ValueError, KeyError):
-        return "1"
+def other_port(me, wait=30):
+    # In the standalone mode the driver learns box b's port only once box b's server listens, which can be
+    # after box a's model asks, so wait for the other side's port.
+    end = time.time() + wait
+    while True:
+        try:
+            ports = json.load(open(f"{STATE}/ports.json"))
+            return str(ports["b" if me == "a" else "a"])
+        except (OSError, ValueError, KeyError):
+            if time.time() >= end:
+                return "1"
+            time.sleep(0.2)
 
 
 def tool(hint, **args):
