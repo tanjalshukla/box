@@ -1,0 +1,59 @@
+use super::*;
+
+/// **The launcher reads back exactly the command that `box run` writes**, whatever the agent's
+/// own arguments hold, and the agent gets the one port the command names.
+#[test]
+fn the_launcher_reads_the_command_that_box_run_writes() {
+    let own = OwnServer {
+        arguments: vec!["serve".into(), "--stdio".into()],
+        port_flag: "--port".into(),
+        ready_key: "url".into(),
+        client_flag: "--server".into(),
+        password_variable: "OPENCODE_PASSWORD".into(),
+    };
+    let mut agent = Process::default();
+    agent.command = ["/opt/opencode", "run", "--port", "--"]
+        .map(String::from)
+        .to_vec();
+    give_the_agent_its_own_server(&mut agent, &own, Path::new("/opt/box")).expect("wrapped");
+
+    assert_eq!(agent.command[..2], ["/opt/box", VERB]);
+    let [port] = agent.loopback_ports[..] else {
+        panic!("one loopback port: {:?}", agent.loopback_ports);
+    };
+    let request = Request::parse(agent.command[2..].iter().map(OsString::from).collect())
+        .expect("the launcher reads its command");
+    assert_eq!(
+        request,
+        Request {
+            port,
+            port_flag: "--port".into(),
+            ready_key: "url".into(),
+            client_flag: "--server".into(),
+            password_variable: "OPENCODE_PASSWORD".into(),
+            server_arguments: vec!["serve".into(), "--stdio".into()],
+            client: ["/opt/opencode", "run", "--port", "--"]
+                .map(OsString::from)
+                .to_vec(),
+        }
+    );
+}
+
+/// **Only a JSON line whose key names exactly `127.0.0.1:<port>` starts the client.** A port that
+/// the run's port begins with, `localhost`, and `[::1]` are other listeners.
+#[test]
+fn only_the_runs_own_url_starts_the_client() {
+    let url = "http://127.0.0.1:5012";
+    for (line, starts) in [
+        (r#"{"url":"http://127.0.0.1:5012"}"#, true),
+        (r#"{"url":"http://127.0.0.1:5012/","pid":7}"#, true),
+        (r#"{"url":"http://127.0.0.1:50123"}"#, false),
+        (r#"{"url":"http://localhost:5012"}"#, false),
+        (r#"{"url":"http://[::1]:5012"}"#, false),
+        (r#"{"address":"http://127.0.0.1:5012"}"#, false),
+        (r#"{"url":5012}"#, false),
+        ("http://127.0.0.1:5012", false),
+    ] {
+        assert_eq!(names(line, "url", url), starts, "{line}");
+    }
+}
