@@ -12604,11 +12604,28 @@ fn an_mcp_servers_row_is_checked_where_it_is_written() {
     let packs = "packs = [\"@box/agent\"]\n[agent]\ncommand = [\"/bin/x\"]";
     for (row, expected) in [
         (
-            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nformat = \"json\"",
-            "`mcp-servers[0]` holds the unknown key `format`; a row holds `file`, `kind`, `key`, \
-             `env-var-locations`, `env-var-syntax`, `command-prefix`, `target`, `target-key`, \
-             and `when`",
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nshape = \"json\"",
+            "`mcp-servers[0]` holds the unknown key `shape`; a row holds `file`, `format`, `kind`, \
+             `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, `target`, \
+             `target-key`, and `when`",
         ),
+        (
+            "file = \"/a.json\"\nformat = \"json\"",
+            "`mcp-servers[0] format = \"json\"` names no format; known: opencode",
+        ),
+        (
+            "file = \"/a.json\"\nformat = 1",
+            "`mcp-servers[0] format` is not a string",
+        ),
+        (
+            "file = \"/a.json\"\nformat = \"opencode\"\nkind = \"json\"",
+            "`mcp-servers[0]` sets `kind`, which `format = \"opencode\"` sets itself; remove `kind`",
+        ),
+        (
+            "file = \"/a.json\"\nformat = \"opencode\"\ntarget = \"config/a.json\"\ntarget-key = \"mcp\"",
+            "`mcp-servers[0]` sets `target-key`, which `format = \"opencode\"` sets itself",
+        ),
+        ("format = \"opencode\"", "`mcp-servers[0]` needs `file`"),
         (
             "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nenv-var-locations = { headers = \"header-references\" }",
             "`mcp-servers[0] env-var-locations.headers` is `header-references`, which needs the row's \

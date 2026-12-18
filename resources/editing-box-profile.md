@@ -1121,9 +1121,10 @@ Change these only when the host's MCP configuration format or saved destination 
 
 | `[[mcp-servers]]` key | Meaning |
 | --- | --- |
-| `file`, `kind`, `key` | Host path, required `json` or `toml` format, and nested key path to the server table. `file` and `key` may contain placeholders. |
+| `file`, `kind`, `key` | Host path, `json` or `toml` format (required without `format`), and nested key path to the server table. `file` and `key` may contain placeholders. |
+| `format` | A harness format that replaces `kind`, `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, and `target-key`. `opencode` reads `opencode.json` or `opencode.jsonc` in both OpenCode shapes and writes `mcp.servers` in `target`; the agent's copy keeps no value the file writes in `environment`, `headers`, or the OAuth client secret. |
 | `when` | Disable discovery for this row when false; leave any saved configuration unchanged |
-| `target`, `target-key` | Optional storage file and required destination key. The key may be a string or nested key list with placeholders. With no target, servers are declared but no agent configuration is written. |
+| `target`, `target-key` | Optional storage file and its destination key, required without `format`. The key may be a string or nested key list with placeholders. With no target, servers are declared but no agent configuration is written. |
 | `env-var-locations` | Map agent setting names to one of the roles below |
 | `env-var-syntax` | Variable syntax containing `NAME`, such as `${NAME}`, or a list of forms, such as `["${NAME}", "$NAME"]`; required by reference roles. A form with no closing text, such as `$NAME`, takes no `:-default`, and a server that writes `$$`, or `$` before the `command-prefix`, is skipped. It also enables references in URL query values. |
 | `command-prefix` | Text that starts a value the agent runs as a command, such as `!`; a server with one is skipped. Needs `env-var-syntax`. |
