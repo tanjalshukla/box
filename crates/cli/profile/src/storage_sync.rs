@@ -278,7 +278,6 @@ pub(crate) fn step(host: Option<&Entry>, last: Option<Option<&Entry>>, copy: &Co
         return Step::Same;
     }
     match last {
-        None if *copy == Copy::Missing => Step::Copied,
         None => Step::Adopted,
         Some(last) if last == host => Step::Kept,
         Some(last) if held(last) => Step::Copied,
