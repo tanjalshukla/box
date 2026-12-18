@@ -1,0 +1,16 @@
+name: "Probe: 961 CLI checks"
+
+# The CLI's own Linux build, test and lint job, for a branch with no pull request.
+on:
+  push:
+    branches: [probe/961-non-object-host]
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    uses: ./.github/workflows/cli-test.yml
+    with:
+      suite: all
+      macos: false
