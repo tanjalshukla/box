@@ -33,7 +33,7 @@ env = { PATH = "/usr/bin:/bin", HOME = "$W/home" }
 
 [agent.filesystem]
 read_file = ["$W/probe.py"]
-read = ["/usr/lib/python3.12"]
+read = ["/usr/lib/python3.12", "$W/home"]
 exec = ["$PY", "/usr/lib/python3.12/lib-dynload"]
 write = ["$W/home"]
 TOML
@@ -71,7 +71,8 @@ bash "$HERE/devpts.sh" > "$OUT/4-private-devpts.txt" 2>&1
 # 5. What the panel's shell meets next: the pack sets SHELL to the box's bash alias, and pty.create adds -l.
 A=$RUNNER_TEMP/aliasroot/bin
 mkdir -p "$A"
-ln -sf "$BIN/strands-box-sock-alias" "$A/bash"
+# A copy, not a link: the alias reads its own image name, and refuses its real one.
+cp "$BIN/strands-box-sock-alias" "$A/bash"
 { echo '$ bash -l   (bash = the box Shell alias)'; "$A/bash" -l < /dev/null; echo "exit $?";
   echo '$ bash -lc true'; "$A/bash" -lc true < /dev/null; echo "exit $?"; } > "$OUT/5-alias-login-shell.txt" 2>&1
 echo done
