@@ -256,7 +256,8 @@ impl Request {
                 return Ok(ExitCode::from(SERVER_GONE));
             }
             match client.try_wait() {
-                Ok(None) => wake.wait(None),
+                // MUTANT: a timer of 1.5 s in place of the wake on SIGCHLD.
+                Ok(None) => std::thread::sleep(Duration::from_millis(1500)),
                 Ok(Some(status)) => {
                     drop(lease);
                     stop(&mut server, &wake);

@@ -1463,6 +1463,11 @@ fn hold_a_loopback_port(port: u16) -> Result<LoopbackHold, BoxError> {
             )));
         }
     }
+    // MUTANT: the start check alone, with no hold on [::1].
+    return Ok(LoopbackHold {
+        accepting: tokio::spawn(async {}),
+    });
+    #[allow(unreachable_code)]
     let listener = match std::net::TcpListener::bind(v6) {
         Ok(listener) => listener,
         // No `::1` on this host: no program can listen there either.
