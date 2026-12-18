@@ -10,6 +10,9 @@ export E2E_BOX=$GITHUB_WORKSPACE/target/debug/box
 export E2E_OPENCODE_DIR=$RUNNER_TEMP/oc/node_modules/.bin
 export E2E_POLICY=$GITHUB_WORKSPACE/resources/policies/scoped/policy.dw
 export BOX_TELEMETRY=0
+# A native stdio MCP server for the MCP journey: box declares no server that is a script.
+rustc -O "$HERE/ping.rs" -o "$RUNNER_TEMP/ping" || exit 1
+export E2E_PING=$RUNNER_TEMP/ping
 
 {
   uname -a

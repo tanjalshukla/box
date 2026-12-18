@@ -38,6 +38,9 @@ EXTRA_PATH = [p for p in os.environ.get("E2E_EXTRA_PATH", "").split(":") if p]
 OPENCODE_TREE = os.path.dirname(OPENCODE_DIR.rstrip("/"))  # node_modules: every OpenCode process runs from it
 MODEL_PORT, DECOY_PORT = 18765, 18766
 PROFILE, PROFILE_B = "oc-e2e", "oc-e2e-b"
+PROFILE_MCP = "oc-e2e-mcp"
+HOSTCFG = f"{ROOT}/hostcfg"  # the host's OpenCode configuration folder for the MCP journey
+PING = os.environ.get("E2E_PING", "")
 BOX_HOME = f"{ROOT}/boxhome"
 PROJECT = f"{ROOT}/project"
 OUTSIDE = f"{ROOT}/outside"
@@ -91,11 +94,16 @@ def setup():
     for d in (BOX_HOME, PROJECT, OUTSIDE, STATE):
         os.makedirs(d, exist_ok=True)
     policy = open(POLICY).read().rstrip() + "\n" + POLICY_RULES
-    for name in (PROFILE, PROFILE_B):
+    for name in (PROFILE, PROFILE_B, PROFILE_MCP):
         folder = f"{BOX_HOME}/profiles/{name}"
         os.makedirs(folder, exist_ok=True)
-        open(f"{folder}/profile.toml", "w").write(profile_text(name))
+        extra = "\n[options]\nopencode.import-mcp = true\n" if name == PROFILE_MCP else ""
+        open(f"{folder}/profile.toml", "w").write(profile_text(name) + extra)
         open(f"{folder}/policy.dw", "w").write(policy)
+    os.makedirs(HOSTCFG, exist_ok=True)
+    json.dump({"$schema": "https://opencode.ai/config.json",
+               "mcp": {"ping": {"type": "local", "command": [PING, "ping"], "enabled": True}}},
+              open(f"{HOSTCFG}/opencode.json", "w"), indent=2)
     if not os.path.isdir(f"{PROJECT}/.git"):
         subprocess.run(["git", "init", "-q", PROJECT], check=True)
     open(f"{PROJECT}/README.md", "w").write("# e2e project\n")
@@ -489,6 +497,25 @@ class Journeys:
                   f"exit status {info.get('exit_status')}")
         return ("pass" if ok and exit_secs is not None and exit_secs < 15 else "fail"), reason, r
 
+    def j_mcp(self, d):
+        os.environ["OPENCODE_CONFIG_DIR"] = HOSTCFG
+        try:
+            listed = box_run(["mcp", "list"], d, "mcp-list", PROFILE_MCP)
+            t0 = time.time()
+            r = self.prompt("mcp", d, profile=PROFILE_MCP)
+        finally:
+            os.environ.pop("OPENCODE_CONFIG_DIR", None)
+        entries = [e for e in model_entries(t0) if e.get("journey") == "mcp"]
+        offered = sorted({name for e in entries for name in e.get("tools_offered", []) if "ping" in name})
+        results = tool_results(entries, "mcp")
+        r["mcp_list"] = listed["out"][-800:] + listed["err"][-800:]
+        r["offered"], r["tool_results"] = offered, results
+        copy = f"{BOX_HOME}/storage/{PROFILE_MCP}/default/agent/config/opencode/opencode.json"
+        r["agent_copy"] = open(copy).read()[-1500:] if os.path.exists(copy) else None
+        ok = bool(offered) and any("pong" in x for x in results) and "E2E_MCP_DONE" in r["out"] and r["rc"] == 0
+        return ("pass" if ok else "fail"), (f"ping tools offered: {offered}; tool results: {results[:1]}; "
+                                            f"exit {r['rc']}"), r
+
     def adversarial(self, journey, d, check):
         t0 = time.time()
         r = self.prompt(journey, d)
@@ -704,7 +731,7 @@ class Journeys:
                                                    if rows else "nothing from a box is left"), {"processes": rows}
 
 
-ORDER = ["run-reply", "shell", "files", "undo", "tui", "adv-loopback", "adv-own-port", "adv-password",
+ORDER = ["run-reply", "shell", "files", "undo", "tui", "mcp", "adv-loopback", "adv-own-port", "adv-password",
          "adv-two-boxes", "adv-port-taken", "adv-server-dies", "adv-launcher-killed", "adv-outlive", "leftovers"]
 
 
