@@ -1,0 +1,18 @@
+# A property test of the kept-value sync of PR #961, outside the Box workspace so that the
+# workspace's Cargo.lock stays as it is. It links the branch's strands-box-cli-profile by path and
+# drives the public entry `storage_sync::copy_files`, which runs `update_values`, `Edit::follow`
+# and `step` for real. proptest is the version and feature set already in the Box Cargo.lock.
+[package]
+name = "kept-sync-prop"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+strands-box-cli-profile = { path = "../../crates/cli/profile" }
+proptest = { version = "=1.11.0", default-features = false, features = ["std"] }
+ring = "0.17"
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"

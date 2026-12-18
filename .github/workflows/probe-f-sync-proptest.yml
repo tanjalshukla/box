@@ -1,0 +1,56 @@
+# Probe, never a PR: the kept-value property test of PR #961, its probes, and four broken variants,
+# on a Linux runner. The harness sits outside the workspace, so the workspace's Cargo.lock is unchanged.
+name: "Probe: kept-value property test"
+on:
+  push:
+    branches: ["probe/f-sync-proptest"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  RUSTFLAGS: "-C debuginfo=0"
+  CARGO_TARGET_DIR: target-f
+  MANIFEST: probe/f-sync-proptest/Cargo.toml
+jobs:
+  proptest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Build the harness
+        run: cargo test --manifest-path "$MANIFEST" --no-run
+      - name: The rule, 2000 cases each
+        run: |
+          mkdir -p out
+          PROPTEST_CASES=2000 cargo test --manifest-path "$MANIFEST" > out/main.log 2>&1; echo "exit $?" >> out/main.log
+          tail -40 out/main.log
+      - name: The probes
+        run: |
+          cargo test --manifest-path "$MANIFEST" -- --ignored --nocapture --test-threads=1 > out/probes.log 2>&1; echo "exit $?" >> out/probes.log
+          grep -E "^test |^host |trials|-> copy|panicked|exit " out/probes.log | head -60
+      - name: Broken variants
+        run: |
+          for m in kept-branch no-record-adopts unsorted-hash record-insert; do
+            python3 -I probe/f-sync-proptest/mutate.py "$m"
+            PROPTEST_CASES=500 cargo test --manifest-path "$MANIFEST" > "out/mutant-$m.log" 2>&1; echo "exit $?" >> "out/mutant-$m.log"
+            git checkout -- crates/cli/profile/src
+            echo "$m: $(grep -E '^test result' "out/mutant-$m.log" | tr '\n' ' ') $(tail -1 "out/mutant-$m.log")"
+          done
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Kept-value property test on $(git rev-parse --short HEAD)"
+            for f in out/*.log; do echo "- $(basename "$f"): $(grep -E '^test result' "$f" | tr '\n' ' ') $(tail -1 "$f")"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: f-sync-proptest
+          path: out
+          retention-days: 7
