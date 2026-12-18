@@ -1,0 +1,13 @@
+diff --git a/crates/containment/src/backend/linux/namespace/view.rs b/crates/containment/src/backend/linux/namespace/view.rs
+index 74be94e1..48dacfaf 100644
+--- a/crates/containment/src/backend/linux/namespace/view.rs
++++ b/crates/containment/src/backend/linux/namespace/view.rs
+@@ -1941,7 +1941,7 @@ fn collect_elf_dependencies(
+         }
+     }
+     // Only a walk with no missing read counts, so the refusal names every link of such an image.
+-    if missing.is_empty() {
++    if true {
+         walked_images.insert(walked_image);
+     }
+     Ok(dependencies)
