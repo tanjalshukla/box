@@ -10,9 +10,11 @@ export E2E_BOX=$GITHUB_WORKSPACE/target/debug/box
 export E2E_OPENCODE_DIR=$RUNNER_TEMP/oc/node_modules/.bin
 export E2E_POLICY=$GITHUB_WORKSPACE/resources/policies/scoped/policy.dw
 export BOX_TELEMETRY=0
-# A native stdio MCP server for the MCP journey: box declares no server that is a script.
+# A native stdio MCP server for the MCP journey: box declares no server that is a script, and reads no
+# installation from a folder that holds the workspace, as $RUNNER_TEMP does.
 rustc -O "$HERE/ping.rs" -o "$RUNNER_TEMP/ping" || exit 1
-export E2E_PING=$RUNNER_TEMP/ping
+sudo install -m 0755 "$RUNNER_TEMP/ping" /usr/local/bin/e2e-mcp-ping || exit 1
+export E2E_PING=/usr/local/bin/e2e-mcp-ping
 
 {
   uname -a
