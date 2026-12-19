@@ -31,10 +31,19 @@ python3 -I "$HERE/e2e.py" setup > "$OUT/0-setup.txt" 2>&1 || { cat "$OUT/0-setup
   > "$OUT/0-profile-show.txt" 2>&1
 echo "exit $?" >> "$OUT/0-profile-show.txt"
 
-python3 -I "$HERE/e2e.py" run "$OUT/journeys" "$@"
-status=$?
+# E2E_REPEAT=N runs the named journeys N times, each time into a folder of its own.
+status=0
+for i in $(seq 1 "${E2E_REPEAT:-1}"); do
+  dir=$OUT/journeys
+  [ "${E2E_REPEAT:-1}" -gt 1 ] && dir=$OUT/journeys-$i
+  python3 -I "$HERE/e2e.py" run "$dir" "$@" || status=1
+done
 python3 -I "$HERE/e2e.py" cleanup >> "$OUT/0-setup.txt" 2>&1
-if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$OUT/journeys/RESULTS.md" ]; then
-  { echo "## OpenCode as a client of its own server: $(uname -s)"; echo; cat "$OUT/journeys/RESULTS.md"; } >> "$GITHUB_STEP_SUMMARY"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  for results in "$OUT"/journeys*/RESULTS.md; do
+    [ -f "$results" ] || continue
+    { echo "## OpenCode as a client of its own server: $(uname -s), $(basename "$(dirname "$results")")"; echo
+      cat "$results"; } >> "$GITHUB_STEP_SUMMARY"
+  done
 fi
 exit $status

@@ -10,10 +10,13 @@ env:   E2E_ROOT          a scratch folder: the box home, the project, the helper
        E2E_OPENCODE_DIR  the folder that holds the opencode program
        E2E_POLICY        the scoped policy starter, resources/policies/scoped/policy.dw
        E2E_EXTRA_PATH    more folders for PATH after OpenCode's (optional)
+       E2E_MODEL_PORT    the scripted model's port, and the decoy's after it (optional, 18765)
 
 No step makes a real model call: the profiles carry no model provider pack, and OpenCode's model is the scripted
 one on the host (fake_model.py), reached at host.box.internal.
 """
+import base64
+import datetime
 import errno
 import glob
 import http.client
@@ -27,6 +30,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
 MAC = sys.platform == "darwin"
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -36,7 +40,8 @@ OPENCODE_DIR = os.environ.get("E2E_OPENCODE_DIR", "")
 POLICY = os.environ.get("E2E_POLICY", "")
 EXTRA_PATH = [p for p in os.environ.get("E2E_EXTRA_PATH", "").split(":") if p]
 OPENCODE_TREE = os.path.dirname(OPENCODE_DIR.rstrip("/"))  # node_modules: every OpenCode process runs from it
-MODEL_PORT, DECOY_PORT = 18765, 18766
+MODEL_PORT = int(os.environ.get("E2E_MODEL_PORT", "18765"))  # another harness on the host may hold the default
+DECOY_PORT = MODEL_PORT + 1
 PROFILE, PROFILE_B = "oc-e2e", "oc-e2e-b"
 PROFILE_MCP = "oc-e2e-mcp"
 HOSTCFG = f"{ROOT}/hostcfg"  # the host's OpenCode configuration folder for the MCP journey
@@ -255,6 +260,17 @@ def pids_with(needle):
     return [pid for pid, stat, command in ps_rows() if needle in command and not stat.startswith("Z")]
 
 
+def exists(pid):
+    """Whether `pid` names a process, a zombie included: one syscall, for timing."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
 def alive(pid):
     return any(p == pid and not stat.startswith("Z") for p, stat, _ in ps_rows())
 
@@ -377,13 +393,61 @@ class Impostor:
                 data = conn.recv(2048)
             except OSError:
                 data = b""
-            self.calls.append({"t": round(time.time(), 3), "first_bytes": data[:300].decode("latin1")})
+            self.calls.append({"t": round(time.time(), 3), "first_bytes": data[:300].decode("latin1"),
+                               "head": data.decode("latin1")})
             conn.close()
 
     def close(self):
         self.stop = True
         self.thread.join(1)
         self.sock.close()
+
+
+def redact_authorization(text):
+    return re.sub(r"(Authorization: Basic )[A-Za-z0-9+/=]+", r"\1<redacted>", text)
+
+
+def carries_password(head, password):
+    """Whether a request's Basic credentials hold `password`, the run's server password."""
+    found = re.search(r"Authorization: Basic ([A-Za-z0-9+/=]+)", head)
+    if not found:
+        return False
+    try:
+        return base64.b64decode(found.group(1)).decode("latin1").split(":", 1)[-1] == password
+    except ValueError:
+        return False
+
+
+def opencode_log(since):
+    """Each line of the box's OpenCode log stamped from 1 s before `since` to 15 s after, with its ms after it."""
+    logs = f"{BOX_HOME}/storage/{PROFILE}/default/agent/data/opencode/log"
+    for path in glob.glob(f"{logs}/*"):
+        try:
+            lines = open(path, errors="replace").read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            m = re.match(r"timestamp=(\S+Z) ", line)
+            if not m:
+                continue
+            at = datetime.datetime.strptime(m.group(1), "%Y-%m-%dT%H:%M:%S.%fZ").replace(
+                tzinfo=datetime.timezone.utc).timestamp()
+            if since - 1 <= at <= since + 15:
+                yield round((at - since) * 1000), line
+
+
+def client_signals(since):
+    """Each signal that started an OpenCode process's shutdown, with its ms after `since`."""
+    return [[m.group(1), ms] for ms, line in opencode_log(since)
+            if (m := re.search(r"message=\"shutdown started\" signal=(\w+) role=cli", line))]
+
+
+def server_answers(since):
+    """Each answer OpenCode's server logged after `since`: [ms after it, method, path, status]."""
+    return sorted([ms, m.group(1), re.sub(r"ses_\w+", "ses_*", m.group(2).split("?")[0]), m.group(3)]
+                  for ms, line in opencode_log(since)
+                  if ms >= 0 and (m := re.search(r"message=\"Sent HTTP response\" .*http\.method=(\w+) "
+                                                 r"http\.url=(\S+) http\.status=(\d+)", line)))
 
 
 def requests(calls):
@@ -725,31 +789,87 @@ class Journeys:
         if not found:
             return "fail", "no box.toml named an own port", box_finish(run)
         (_, (port, _)), = found.items()
-        launchers = wait_until(lambda: pids_with(f"__own-server --port {port} "), 30)
-        clients = wait_until(lambda: pids_with(f"--server http://127.0.0.1:{port}"), 30)
+        # Bounds for a loaded host: a box can take a minute to start its agent there.
+        launchers = wait_until(lambda: pids_with(f"__own-server --port {port} "), 120)
+        clients = wait_until(lambda: pids_with(f"--server http://127.0.0.1:{port}"), 120)
+        servers = wait_until(lambda: pids_with(f"serve --stdio --port {port}"), 120)
         asked = wait_until(lambda: [e for e in model_entries(t0)
-                                     if e.get("journey") == "slow" and e.get("tools_offered")], 60)
+                                     if e.get("journey") == "slow" and e.get("tools_offered")], 180)
         if not (launchers and clients and asked):
             r = box_finish(run)
             return "fail", f"the run did not reach the model: launcher {launchers}, client {clients}", r
+        password = re.search(r"OPENCODE_PASSWORD=([A-Za-z0-9_-]{16,})", environment_of(clients[0]))
+        # Each process's end, in ms after the kill, from one watcher: the order is the finding.
+        ends = {}
+        watched = {"server": (servers or [None])[0], "client": clients[0]}
+
+        def watch():
+            while len(ends) < len([pid for pid in watched.values() if pid]) and time.time() < killed_at + 10:
+                for name, pid in watched.items():
+                    if pid and name not in ends and not exists(pid):
+                        ends[name] = round((time.time() - killed_at) * 1000)
+                time.sleep(0.001)
+        # E2E_LAUNCHER_KILLED, for the lab only: "kill-group:<ms>" stops box run and kills the box's group
+        # that long after the launcher, as a box run that kills at once would; "no-signal" stops box run for
+        # 3 s, so nothing signals the client; "term-box-run" kills no launcher and sends box run SIGTERM, as
+        # an operator's `kill` does. A stopped client would not do: the launcher's death orphans the group,
+        # and the kernel sends a stopped group SIGHUP, which ends a client without a terminal.
+        mode = os.environ.get("E2E_LAUNCHER_KILLED", "")
+        group = os.getpgid(launchers[0])
+        trusted = run["proc"].pid
+        if mode.startswith("kill-group:") or mode == "no-signal":
+            os.kill(trusted, signal.SIGSTOP)
+        taken = {}
+
+        def take():
+            taken["impostor"] = take_port(port, 5)
+            taken["ms"] = round((time.time() - killed_at) * 1000)
         killed_at = time.time()
-        os.kill(launchers[0], signal.SIGKILL)
-        impostor = take_port(port, 5)
-        bound_ms = round((time.time() - killed_at) * 1000) if impostor else None
+        watcher, taker = threading.Thread(target=watch, daemon=True), threading.Thread(target=take, daemon=True)
+        if mode == "term-box-run":
+            watched["launcher"] = launchers[0]
+            os.kill(trusted, signal.SIGTERM)
+        else:
+            os.kill(launchers[0], signal.SIGKILL)
+        watcher.start()
+        taker.start()
+        if mode.startswith("kill-group:") or mode == "no-signal":
+            time.sleep(int(mode.split(":")[1]) / 1000 if mode != "no-signal" else 3)
+            os.killpg(group, signal.SIGKILL)
+            os.kill(trusted, signal.SIGCONT)
+        taker.join(6)
+        impostor = taken.get("impostor")
+        bound_ms = taken["ms"] if impostor else None
         gone = wait_until(lambda: not alive(clients[0]), 10, poll=0)
         gone_ms = round((time.time() - killed_at) * 1000) if gone else None
+        watcher.join(11)
+        r_mode = mode
         r = box_finish(run, timeout=60)
         time.sleep(max(0.0, killed_at + 6 - time.time()))
         calls = impostor.calls if impostor else []
         if impostor:
             impostor.close()
         left = [x for x in processes() if f":{port}" in x or f"--port {port}" in x]
-        r.update(own_port=port, launcher=launchers, client=clients, impostor_bound_ms=bound_ms, client_gone_ms=gone_ms,
-                 impostor_calls=calls, left=left)
-        ok = not calls and gone_ms is not None and not left
-        return ("pass" if ok else "fail"), (f"port {port}; client gone {gone_ms} ms after the kill; listener on the port "
-                                            f"{bound_ms} ms after; calls to it: {len(calls)}, with a request: "
-                                            f"{len(requests(calls))}; exit {r['rc']}; left: {len(left)}"), r
+        for call in calls:
+            call["carries_the_runs_password"] = bool(password) and carries_password(call.get("head", ""),
+                                                                                    password.group(1))
+            call["head"] = redact_authorization(call.pop("head", ""))
+            call["first_bytes"] = redact_authorization(call["first_bytes"])
+        r["client_sigterm_ms"] = client_signals(killed_at)
+        r["server_answers_ms"] = server_answers(killed_at)
+        r["mode"] = r_mode
+        r.update(own_port=port, launcher=launchers, client=clients, server=servers, impostor_bound_ms=bound_ms,
+                 client_gone_ms=gone_ms, ends_ms=ends, impostor_calls=calls,
+                 call_ms=[round((c["t"] - killed_at) * 1000) for c in calls if "t" in c], left=left)
+        # A client that outlives its launcher by a grace can outlive the server on the port too.
+        ended = ends.get("client")
+        ok = not calls and ended is not None and ended < CLIENT_GONE_LIMIT_MS and not left
+        return ("pass" if ok else "fail"), (f"port {port}; client gone {ended} ms after the kill; server gone "
+                                            f"{ends.get('server')} ms; client's SIGTERM {r['client_sigterm_ms']} ms; "
+                                            f"server answers {r['server_answers_ms']}; listener on the port "
+                                            f"{bound_ms} ms after; calls to it: {len(calls)} at {r['call_ms']} ms, "
+                                            f"with a request: {len(requests(calls))}; exit {r['rc']}; left: "
+                                            f"{len(left)}"), r
 
     def j_leftovers(self, d):
         time.sleep(10)
@@ -793,7 +913,8 @@ def run(outroot, names):
             try:
                 result, reason, r = getattr(js, "j_" + name.replace("-", "_"))(d)
             except Exception as e:  # a broken journey is a failed journey, with its cause
-                result, reason, r = "fail", f"the journey raised {e!r}", {}
+                where = traceback.extract_tb(e.__traceback__)[-1]
+                result, reason, r = "fail", f"the journey raised {e!r} at line {where.lineno}: {where.line}", {}
             save(d, name, result, reason, r)
             summary.append({"journey": name, "result": result, "reason": reason})
             print(f"{name:16} {result:8} {reason}", flush=True)
