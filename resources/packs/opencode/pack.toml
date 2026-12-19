@@ -37,6 +37,23 @@ If it points where the agent can write, the agent's code runs with the server's 
 Remote servers' hosts become reachable.
 The agent's copy keeps no value your file writes in environment or headers; write a key as {env:NAME}."""
 
+# Off by default: box reads a kept file as strict JSON, and OpenCode's own files may hold comments,
+# which stop the run.
+[inputs.opencode.import-settings]
+description = "Bring your model, agents, commands, permission rules, and interface settings from your OpenCode configuration into the box."
+type = "bool"
+default = false
+
+[inputs.opencode.import-skills]
+description = "Copy your OpenCode, Claude Code, and ~/.agents skills into the box."
+type = "bool"
+default = true
+
+[inputs.opencode.import-env]
+description = "Pass OpenCode's behavior variables, such as OPENCODE_DISABLE_CLAUDE_CODE, from your shell into the box."
+type = "bool"
+default = true
+
 # OpenCode is one Bun program file that packs its native libraries: OpenTUI's, the file finder's, the
 # file watcher's, the terminal's, and iroh's. Bun copies each one to BUN_TMPDIR before it maps it,
 # and the agent may not map code from a folder it can write, so without this the full-screen
@@ -88,11 +105,23 @@ OPENCODE_TEST_HOME = "${{ storage.home }}"
 GIT_CONFIG_NOSYSTEM = "1"
 HOME = "${{ storage.home }}"
 
+# Your own OpenCode variables that change only what it reads or how it behaves, and hold no key, no
+# address, and no path. Each comes in when the shell that runs box sets it. OPENCODE_FLAGS stays the
+# pack's.
+OPENCODE_DISABLE_CLAUDE_CODE = { from = "env:OPENCODE_DISABLE_CLAUDE_CODE", when = { variable = "inputs.opencode.import-env", equals = "true" } }
+OPENCODE_DISABLE_CLAUDE_CODE_PROMPT = { from = "env:OPENCODE_DISABLE_CLAUDE_CODE_PROMPT", when = { variable = "inputs.opencode.import-env", equals = "true" } }
+OPENCODE_DISABLE_CLAUDE_CODE_SKILLS = { from = "env:OPENCODE_DISABLE_CLAUDE_CODE_SKILLS", when = { variable = "inputs.opencode.import-env", equals = "true" } }
+OPENCODE_DISABLE_PROJECT_CONFIG = { from = "env:OPENCODE_DISABLE_PROJECT_CONFIG", when = { variable = "inputs.opencode.import-env", equals = "true" } }
+OPENCODE_DISABLE_FREE_MODELS = { from = "env:OPENCODE_DISABLE_FREE_MODELS", when = { variable = "inputs.opencode.import-env", equals = "true" } }
+OPENCODE_LOG_LEVEL = { from = "env:OPENCODE_LOG_LEVEL", when = { variable = "inputs.opencode.import-env", equals = "true" } }
+
 # OpenCode's grep and glob tools start rg themselves, found on PATH, else downloaded into
 # cache/opencode/bin, which the box neither extracts (no tar) nor runs (a writable folder).
 # @box/rg makes rg a Shell tool only, so the agent needs its own exec of the host's rg.
 [filesystem]
 read = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
+# The guidance that the `instructions` entry below names.
+read_file = ["${{ pack }}/box.md"]
 exec = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
 
 # Your MCP servers in OpenCode's global configuration, both files OpenCode reads there, in the
@@ -110,3 +139,157 @@ format = "opencode"
 file = "${{ inputs.opencode.config }}/opencode.jsonc"
 target = "config/opencode/opencode.json"
 when = { variable = "inputs.opencode.import-mcp", equals = "true" }
+
+# What the box does, and the profile to change (docs/design/cli/decisions.md#an-agent-pack-tells-its-agent-about-the-box).
+# OpenCode has no flag that adds to its prompt, and a profile's OPENCODE_CONFIG_CONTENT replaces a
+# pack's, so the guidance is an `instructions` entry in opencode.jsonc, which OpenCode reads after
+# opencode.json in its configuration folder. OpenCode adds the files that each configuration file's
+# `instructions` names, so your own global AGENTS.md still applies, and each run sets the entry
+# again and reads box.md from this folder.
+[[storage.files]]
+source = "${{ pack }}/opencode.jsonc"
+target = "config/opencode/opencode.jsonc"
+kind = "json"
+
+[[storage.files.set]]
+key = ["instructions"]
+value = ["${{ pack }}/box.md", "${{ storage.config }}/opencode/box-profile.toml"]
+
+# The profile line. A copy holds no placeholder, and the box's shell gets none of the agent's
+# variables, so the model cannot read the profile from the environment; each run writes it here.
+[[storage.files]]
+source = "${{ pack }}/box-profile.toml"
+target = "config/opencode/box-profile.toml"
+kind = "toml"
+
+[[storage.files.set]]
+key = ["box_profile"]
+value = "This run's box profile is the folder ${{ profile }}, and its file is ${{ profile.file }}."
+
+# Your own global instructions, skills, commands, agents, and themes, copied into storage on the
+# profile's first run and brought up to date with the host on each run after it. A box's edit stays
+# until the host's file changes. OpenCode reads each folder by its singular and its plural name.
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/AGENTS.md"
+target = "config/opencode/AGENTS.md"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/skills"
+target = "config/opencode/skills"
+optional = true
+sync = true
+when = { variable = "inputs.opencode.import-skills", equals = "true" }
+
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/skill"
+target = "config/opencode/skill"
+optional = true
+sync = true
+when = { variable = "inputs.opencode.import-skills", equals = "true" }
+
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/commands"
+target = "config/opencode/commands"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/command"
+target = "config/opencode/command"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/agents"
+target = "config/opencode/agents"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/agent"
+target = "config/opencode/agent"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/themes"
+target = "config/opencode/themes"
+optional = true
+sync = true
+
+# Claude Code's files that OpenCode also reads: ~/.claude/CLAUDE.md when no global AGENTS.md is
+# there, and the skills in ~/.claude/skills and ~/.agents/skills. OPENCODE_DISABLE_CLAUDE_CODE,
+# passed from your shell, turns the first two off in the box as on your machine.
+[[storage.files]]
+source = "${{ home }}/.claude/CLAUDE.md"
+target = "home/.claude/CLAUDE.md"
+optional = true
+sync = true
+
+[[storage.files]]
+source = "${{ home }}/.claude/skills"
+target = "home/.claude/skills"
+optional = true
+sync = true
+when = { variable = "inputs.opencode.import-skills", equals = "true" }
+
+[[storage.files]]
+source = "${{ home }}/.agents/skills"
+target = "home/.agents/skills"
+optional = true
+sync = true
+when = { variable = "inputs.opencode.import-skills", equals = "true" }
+
+# Your model, agents, commands, and permission rules from opencode.json, in both of OpenCode's
+# spellings: no key that holds a command (formatter, lsp), a credential (provider), a package to
+# install (plugin), a host path (instructions), or a data flow (share). Each run adds a kept value
+# that the copy lacks and never changes one that is there, so the row can share its file with the
+# MCP import. opencode.jsonc is not read: one row per target, and the guidance holds that file.
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/opencode.json"
+target = "config/opencode/opencode.json"
+kind = "json"
+optional = true
+fill = true
+when = { variable = "inputs.opencode.import-settings", equals = "true" }
+keep = [
+    ["model"],
+    ["small_model"],
+    ["agent"],
+    ["agents"],
+    ["command"],
+    ["commands"],
+    ["permission"],
+    ["permissions"],
+    ["tools"],
+    ["compaction"],
+    ["snapshot"],
+    ["watcher"],
+]
+
+# Your look and keys from cli.json, the interface's own file: no plugin and no sound file.
+[[storage.files]]
+source = "${{ inputs.opencode.config }}/cli.json"
+target = "config/opencode/cli.json"
+kind = "json"
+optional = true
+fill = true
+when = { variable = "inputs.opencode.import-settings", equals = "true" }
+keep = [
+    ["theme"],
+    ["keybinds"],
+    ["leader"],
+    ["scroll"],
+    ["attention", "notifications"],
+    ["attention", "sound"],
+    ["attention", "volume"],
+    ["diffs"],
+    ["terminal"],
+    ["prompt"],
+    ["session"],
+    ["tabs"],
+    ["animations"],
+    ["highlights"],
+]

@@ -433,6 +433,19 @@ class Journeys:
         return ("pass" if ok else "fail"), (f"reply: {'E2E_REPLY_OK' in r['out']}; exit {r['rc']}; own port {port}; "
                                             f"command through box __own-server: {wrapped}"), r
 
+    def j_guidance(self, d):
+        t0 = time.time()
+        r = self.prompt("reply", d)
+        main = [e for e in model_entries(t0) if e.get("kind") == "request" and e.get("tools_offered")]
+        has = main[-1].get("system_has", {}) if main else {}
+        profile = f"{BOX_HOME}/profiles/{PROFILE}"
+        stored = f"{BOX_HOME}/storage/{PROFILE}/default/agent/config/opencode/box-profile.toml"
+        line = open(stored).read() if os.path.exists(stored) else ""
+        ok = r["rc"] == 0 and all(has.get(k) for k in ("box_guidance", "profile_line", "shell_note")) \
+            and f"folder {profile}, and its file is {profile}/profile.toml." in line
+        return ("pass" if ok else "fail"), (f"exit {r['rc']}; the model's system text holds {has}; "
+                                            f"the stored profile line names {PROFILE}: {profile in line}"), r
+
     def j_shell(self, d):
         t0 = time.time()
         r = self.prompt("shell", d)
@@ -758,7 +771,7 @@ class Journeys:
                                                    if rows else "nothing from a box is left"), {"processes": rows}
 
 
-ORDER = ["run-reply", "shell", "files", "undo", "tui", "tui-outside-home", "mcp", "adv-loopback", "adv-own-port", "adv-password",
+ORDER = ["run-reply", "guidance", "shell", "files", "undo", "tui", "tui-outside-home", "mcp", "adv-loopback", "adv-own-port", "adv-password",
          "adv-two-boxes", "adv-port-taken", "adv-server-dies", "adv-launcher-killed", "adv-outlive", "leftovers"]
 
 

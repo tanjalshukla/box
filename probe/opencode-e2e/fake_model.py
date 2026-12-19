@@ -103,6 +103,14 @@ SCRIPTS = {
 }
 
 
+# Facts the guidance journey reads from each request's system text.
+SYSTEM_MARKERS = {
+    "box_guidance": "# You run in a box",
+    "profile_line": "This run's box profile is the folder ",
+    "shell_note": "Your shell runs under a policy and is not a full bash.",
+}
+
+
 def log(entry):
     with LOCK, open(LOG, "a") as out:
         out.write(json.dumps(entry) + "\n")
@@ -196,9 +204,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         received = round(time.time(), 3)
         journey, step, offered, last_result, entry = read_request(body)
         delay = DELAYS.get(journey, 0) if step == 0 and entry[0] == "tool" else 0
+        system = "\n".join(content_text(m) for m in body.get("messages", []) if m.get("role") == "system")
         log({"t": received, "kind": "request", "path": self.path, "journey": journey, "step": step,
              "stream": bool(body.get("stream")), "tools_offered": offered,
-             "last_tool_result": (last_result or "")[:1500], "delay": delay})
+             "last_tool_result": (last_result or "")[:1500], "delay": delay,
+             # what the system text holds, as facts only: the probe never logs the text
+             "system_has": {name: marker in system for name, marker in SYSTEM_MARKERS.items()}})
         time.sleep(delay)
         answer = answer_for(entry, offered)
         log({"t": round(time.time(), 3), "kind": "answer", "journey": journey, "step": step, "answer": answer})
