@@ -1477,6 +1477,26 @@ fn a_starter_of_yours_that_replaces_a_built_in_one_writes_its_own_packs() {
     assert_eq!(created.profile().packs()[..2], ["claude", "@box/bedrock"]);
 }
 
+/// **A short name in `--with` finds the shipped pack with no starter**: `opencode,bedrock` is
+/// `@box/opencode` and `@box/bedrock`, as `box profile create --help` says.
+#[test]
+fn a_short_name_in_with_finds_the_shipped_pack_with_no_starter() {
+    let host = crate::FakeHost::new();
+    let created = host
+        .profile()
+        .name("work")
+        .with("opencode")
+        .with("bedrock")
+        .policy("open")
+        .answer(None)
+        .and_then(|profile| profile.create())
+        .expect("created");
+    assert_eq!(
+        created.profile().packs()[..2],
+        ["@box/opencode", "@box/bedrock"]
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn your_provider_pack_with_a_shipped_name_answers_the_shipped_starter() {
