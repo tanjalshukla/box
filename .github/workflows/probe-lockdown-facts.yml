@@ -1,0 +1,92 @@
+# Probe, never a PR: what a program in the box can do with the agent's own port P on macOS, for the
+# lockdown design. Stand-ins and a real box; no secret, no model call. The LAN job listens beyond
+# loopback and adds interface addresses, so it runs on hosted runners only.
+name: "Probe: lockdown facts, macOS"
+on:
+  push:
+    branches: ["probe/lockdown-facts"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stand-ins:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22.22.2"
+          package-manager-cache: false
+      - name: Install OpenCode 2.6.4
+        run: npm i --prefix "$RUNNER_TEMP/oc" @opencode/cli@2.6.4
+      - name: Build portprobe
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/out"
+          clang -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/bin/portprobe" probe/lockdown-facts/portprobe.c
+      # M0-M7 and the three states, bind-only and loopback-only, as on the Mac.
+      - name: Local cases
+        run: >-
+          python3 -I probe/lockdown-facts/local.py "$RUNNER_TEMP/bin/portprobe"
+          "$RUNNER_TEMP/oc/node_modules/@opencode/cli/bin/opencode.exe" "$RUNNER_TEMP/out/local"
+      # L1 and L2: listeners beyond loopback, dials to the runner's own addresses, addresses added with sudo.
+      - name: LAN cases
+        if: always()
+        run: >-
+          python3 -I probe/lockdown-facts/lan.py "$RUNNER_TEMP/bin/portprobe"
+          "$RUNNER_TEMP/oc/node_modules/@opencode/cli/bin/opencode.exe" "$RUNNER_TEMP/out/lan"
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lockdown-facts-${{ matrix.runner }}
+          path: |
+            ${{ runner.temp }}/out/local/local.txt
+            ${{ runner.temp }}/out/local/matrix-raw.txt
+            ${{ runner.temp }}/out/lan/lan.txt
+          if-no-files-found: warn
+          retention-days: 7
+  real-box:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      BOX_TELEMETRY: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - name: Build Box Core and its helpers
+        run: >-
+          cargo build --locked -p strands-box -p strands-box-containment --bin strands-box
+          --bin strands-box-sock-alias --bin strands-box-contain-trampoline
+      - name: Build portprobe
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/out"
+          clang -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/bin/portprobe" probe/lockdown-facts/portprobe.c
+      # The bind matrix from inside a real box: the agent profile is Box's own.
+      - name: Real box
+        run: >-
+          python3 -I probe/lockdown-facts/realbox.py "$PWD/target/debug/strands-box" "$RUNNER_TEMP/bin/portprobe"
+          "$RUNNER_TEMP/out/realbox" | tee "$RUNNER_TEMP/out/realbox.txt"
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lockdown-facts-real-box-${{ matrix.runner }}
+          path: ${{ runner.temp }}/out/realbox.txt
+          if-no-files-found: warn
+          retention-days: 7
