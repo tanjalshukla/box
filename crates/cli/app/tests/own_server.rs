@@ -71,6 +71,7 @@ impl Agent {
             .args(["--ready-key", "url"])
             .args(["--client-flag", "--server"])
             .args(["--password-variable", "FAKE_PASSWORD"])
+            .args(["--direct-commands", "direct,debug paths"])
             .args(["--server-arguments", "2", "serve", server])
             .arg(self.dir.path().join("fake"))
             .arg(client)
@@ -168,6 +169,23 @@ fn the_client_exit_closes_the_lease_and_is_the_runs_exit() {
         "32 random bytes in URL-safe base64: {password:?}"
     );
     assert_ne!(password, "set-before-the-launcher-not-secret");
+}
+
+/// **A direct command runs as given, as the agent's program itself**: no server starts, the
+/// client gets no `--server` and no password, and its exit is the run's exit.
+#[test]
+fn a_direct_command_runs_as_given_with_no_server() {
+    let agent = Agent::new();
+    let (output, took) = run(agent.launcher("good", "direct").args(["x", "exit7"]));
+    assert_eq!(output.status.code(), Some(7), "{output:?}");
+    assert!(took < Duration::from_secs(10), "took {took:?}");
+    assert!(!agent.path("server.pid").exists(), "a server started");
+    assert_eq!(agent.read("client.args"), "direct x exit7\n");
+    assert_eq!(
+        agent.read("client.password"),
+        "set-before-the-launcher-not-secret",
+        "the launcher made a password"
+    );
 }
 
 /// **When the server exits first, the client ends at once**, so a program that takes the port

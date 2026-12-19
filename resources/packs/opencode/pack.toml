@@ -76,6 +76,22 @@ port-flag = "--port"
 ready-key = "url"
 client-flag = "--server"
 password-variable = "OPENCODE_PASSWORD"
+# OpenCode 2.6.4's commands that take no --server (cli/src/commands/commands.ts: no ServerFlags on
+# their path). They run as given, with no server: `debug paths` and `mcp add` need none, and `acp`
+# and `serve` start a server of their own.
+direct-commands = [
+    "acp",
+    "serve",
+    "debug paths",
+    "mcp add",
+    "plugin add",
+    "plugin remove",
+    "service",
+    "pair",
+    "upgrade",
+    "update",
+    "uninstall",
+]
 
 # OpenCode keeps config, data (sessions, sqlite db, logs), cache (bin/, node_modules) and state in
 # the four XDG folders; even `--version` creates them.

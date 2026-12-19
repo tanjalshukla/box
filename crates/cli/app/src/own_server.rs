@@ -9,7 +9,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::os::fd::AsRawFd as _;
-use std::os::unix::process::ExitStatusExt as _;
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::Arc;
@@ -75,6 +75,13 @@ pub(crate) fn give_the_agent_its_own_server(
         own.client_flag.clone(),
         "--password-variable".into(),
         own.password_variable.clone(),
+        // Box Core adds the run's arguments after this command, so only the launcher sees them.
+        "--direct-commands".into(),
+        own.direct_commands
+            .iter()
+            .map(|words| words.join(" "))
+            .collect::<Vec<_>>()
+            .join(","),
         "--server-arguments".into(),
         own.arguments.len().to_string(),
     ];
@@ -134,6 +141,8 @@ struct Request {
     ready_key: String,
     client_flag: OsString,
     password_variable: OsString,
+    /// The agent's commands that call no server, each as its words.
+    direct_commands: Vec<Vec<OsString>>,
     server_arguments: Vec<OsString>,
     /// The agent's command: its program, which is also the server's, and its arguments.
     client: Vec<OsString>,
@@ -161,6 +170,13 @@ impl Request {
             .map_err(|_| "`--ready-key` is text".to_string())?;
         let client_flag = value("--client-flag")?;
         let password_variable = value("--password-variable")?;
+        let direct_commands = value("--direct-commands")?
+            .into_string()
+            .map_err(|_| "`--direct-commands` is text".to_string())?
+            .split(',')
+            .map(|command| command.split_whitespace().map(OsString::from).collect())
+            .filter(|words: &Vec<OsString>| !words.is_empty())
+            .collect();
         let count = number("--server-arguments", value("--server-arguments")?)?;
         let server_arguments: Vec<OsString> = arguments.by_ref().take(count).collect();
         let client: Vec<OsString> = arguments.collect();
@@ -179,13 +195,26 @@ impl Request {
             ready_key,
             client_flag,
             password_variable,
+            direct_commands,
             server_arguments,
             client,
         })
     }
 
-    /// Start the server, wait for it to name its URL, start the client, and stay until it exits.
+    /// Whether the agent's arguments, the words after its program, start with a direct command.
+    fn runs_as_given(&self) -> bool {
+        self.direct_commands
+            .iter()
+            .any(|words| self.client[1..].starts_with(words))
+    }
+
+    /// Start the server, wait for it to name its URL, start the client, and stay until it exits;
+    /// a direct command becomes the agent's program, with no server and no client flag.
     fn run(&self) -> Result<ExitCode, String> {
+        if self.runs_as_given() {
+            let error = Command::new(&self.client[0]).args(&self.client[1..]).exec();
+            return Err(format!("starting the agent: {error}"));
+        }
         let password = password()?;
         let wake = Wake::new()?;
         let url = format!("http://127.0.0.1:{}", self.port);

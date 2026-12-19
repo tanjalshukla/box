@@ -10,6 +10,7 @@ fn the_launcher_reads_the_command_that_box_run_writes() {
         ready_key: "url".into(),
         client_flag: "--server".into(),
         password_variable: "OPENCODE_PASSWORD".into(),
+        direct_commands: vec![vec!["acp".into()], vec!["debug".into(), "paths".into()]],
     };
     let mut agent = Process::default();
     agent.command = ["/opt/opencode", "run", "--port", "--"]
@@ -31,6 +32,7 @@ fn the_launcher_reads_the_command_that_box_run_writes() {
             ready_key: "url".into(),
             client_flag: "--server".into(),
             password_variable: "OPENCODE_PASSWORD".into(),
+            direct_commands: vec![vec!["acp".into()], vec!["debug".into(), "paths".into()]],
             server_arguments: vec!["serve".into(), "--stdio".into()],
             client: ["/opt/opencode", "run", "--port", "--"]
                 .map(OsString::from)
@@ -55,5 +57,47 @@ fn only_the_runs_own_url_starts_the_client() {
         ("http://127.0.0.1:5012", false),
     ] {
         assert_eq!(names(line, "url", url), starts, "{line}");
+    }
+}
+
+/// **A direct command matches the words right after the agent's program, and only all of them**:
+/// `debug paths` runs `debug paths --json` as given, not `debug`, `debug agents`, or `run acp`.
+#[test]
+fn a_direct_command_matches_its_own_words_only() {
+    let request = |arguments: &[&str]| {
+        let mut written: Vec<OsString> = [
+            "--port",
+            "5012",
+            "--port-flag",
+            "--port",
+            "--ready-key",
+            "url",
+            "--client-flag",
+            "--server",
+            "--password-variable",
+            "P",
+            "--direct-commands",
+            "acp,debug paths",
+            "--server-arguments",
+            "1",
+            "serve",
+            "/opt/opencode",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        written.extend(arguments.iter().map(OsString::from));
+        Request::parse(written).expect("the launcher reads its command")
+    };
+    for (arguments, direct) in [
+        (&["acp"][..], true),
+        (&["debug", "paths"], true),
+        (&["debug", "paths", "--json"], true),
+        (&["debug"], false),
+        (&["debug", "agents"], false),
+        (&["run", "acp"], false),
+        (&["--print-logs", "acp"], false),
+        (&[], false),
+    ] {
+        assert_eq!(request(arguments).runs_as_given(), direct, "{arguments:?}");
     }
 }

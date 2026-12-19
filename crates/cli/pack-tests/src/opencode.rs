@@ -39,6 +39,8 @@ fn an_opencode_run_starts_its_own_server_on_a_port_of_its_own() {
             "--server",
             "--password-variable",
             "OPENCODE_PASSWORD",
+            "--direct-commands",
+            "acp,serve,debug paths,mcp add,plugin add,plugin remove,service,pair,upgrade,update,uninstall",
             "--server-arguments",
             "2",
             "serve",

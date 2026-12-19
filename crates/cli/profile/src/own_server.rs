@@ -5,13 +5,14 @@ use crate::lang::{OPEN, Refusal};
 /// The pack table that makes the agent a client of its own server.
 pub const TABLE: &str = "own-server";
 
-/// The keys of `[own-server]`, each one required.
+/// The keys of `[own-server]`, each one required but `direct-commands`.
 const KEYS: &[&str] = &[
     "arguments",
     "port-flag",
     "ready-key",
     "client-flag",
     "password-variable",
+    "direct-commands",
 ];
 
 /// The variables that name what the agent runs, reaches, or writes, which the password cannot take.
@@ -30,6 +31,8 @@ pub struct OwnServer {
     pub client_flag: String,
     /// The variable that carries the run's password to the server and the client.
     pub password_variable: String,
+    /// The agent's commands that call no server, each as its words, such as `debug paths`.
+    pub direct_commands: Vec<Vec<String>>,
 }
 
 impl OwnServer {
@@ -90,6 +93,7 @@ impl OwnServer {
             ready_key: text("ready-key")?,
             client_flag: flag("client-flag", text("client-flag")?)?,
             password_variable: text("password-variable")?,
+            direct_commands: direct_commands(section)?,
         };
         let variable = &own.password_variable;
         let named = variable
@@ -127,6 +131,45 @@ impl OwnServer {
         }
         Ok(Some(own))
     }
+}
+
+/// The `direct-commands` of `section`, each split into its words; none when the key is absent.
+fn direct_commands(section: &toml::Table) -> Result<Vec<Vec<String>>, Refusal> {
+    let refused = || {
+        Refusal::at(
+            format!(
+                "`{TABLE}.direct-commands` is a list of the agent's commands that call no server, \
+                 each its words with no flag, such as [\"debug paths\"]"
+            ),
+            &[TABLE, "direct-commands"],
+        )
+    };
+    let Some(value) = section.get("direct-commands") else {
+        return Ok(Vec::new());
+    };
+    let toml::Value::Array(items) = value else {
+        return Err(refused());
+    };
+    items
+        .iter()
+        .map(|item| {
+            let toml::Value::String(command) = item else {
+                return Err(refused());
+            };
+            let words: Vec<String> = literal("direct-commands", command)?
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            if words.is_empty()
+                || words
+                    .iter()
+                    .any(|word| word.starts_with('-') || word.contains(','))
+            {
+                return Err(refused());
+            }
+            Ok(words)
+        })
+        .collect()
 }
 
 /// `value`, refused when it is empty or names a placeholder: `box` copies each one as written.
@@ -171,6 +214,16 @@ mod tests {
     /// **`[own-server]` reads each key as written, and a table without it has no own server.**
     #[test]
     fn own_server_reads_each_key() {
+        let listed = format!("{OPENCODE}direct-commands = [\"acp\", \"debug  paths\"]\n");
+        assert_eq!(
+            of(&listed)
+                .expect("the direct commands load")
+                .map(|own| own.direct_commands),
+            Some(vec![
+                vec!["acp".to_string()],
+                vec!["debug".into(), "paths".into()]
+            ])
+        );
         assert_eq!(
             of(OPENCODE).expect("OpenCode's table loads"),
             Some(OwnServer {
@@ -179,6 +232,7 @@ mod tests {
                 ready_key: "url".into(),
                 client_flag: "--server".into(),
                 password_variable: "OPENCODE_PASSWORD".into(),
+                direct_commands: Vec::new(),
             })
         );
         assert_eq!(of("[run]\n").expect("no table"), None);
@@ -211,6 +265,26 @@ mod tests {
             ),
             ("[\"serve\", \"--stdio\"]", "[]", "list of the arguments"),
             ("password-variable", "port", "unknown"),
+            (
+                "password-variable",
+                "direct-commands = [\"--help\"]\npassword-variable",
+                "each its words with no flag",
+            ),
+            (
+                "password-variable",
+                "direct-commands = [\"\"]\npassword-variable",
+                "literal text",
+            ),
+            (
+                "password-variable",
+                "direct-commands = [\"a,b\"]\npassword-variable",
+                "each its words with no flag",
+            ),
+            (
+                "password-variable",
+                "direct-commands = \"acp\"\npassword-variable",
+                "a list of the agent's commands",
+            ),
         ] {
             let refusal = swapped(old, new);
             assert!(refusal.contains(said), "{new}: {refusal}");
