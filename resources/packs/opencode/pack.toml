@@ -171,6 +171,12 @@ kind = "json"
 key = ["instructions"]
 value = ["${{ pack }}/box.md", "${{ storage.config }}/opencode/box-profile.toml"]
 
+# OpenCode puts a worktree in its data folder by default, where the box's Shell starts no command
+# (B1202), so the box keeps worktrees in the agent's home. A project's opencode.json can move them.
+[[storage.files.set]]
+key = ["worktree", "directory"]
+value = "${{ storage.home }}/worktrees"
+
 # The profile line. A copy holds no placeholder, and the box's shell gets none of the agent's
 # variables, so the model cannot read the profile from the environment; each run writes it here.
 [[storage.files]]

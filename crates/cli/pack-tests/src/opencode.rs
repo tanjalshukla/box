@@ -197,6 +197,29 @@ fn an_opencode_box_gets_only_the_listed_host_variables_that_the_shell_sets() {
     assert_eq!(env(true, Some("false")), baseline);
 }
 
+/// **OpenCode's worktrees go in the agent's home**, where the box's Shell starts commands, and not
+/// in OpenCode's data folder, where it starts none.
+#[test]
+fn an_opencode_run_keeps_its_worktrees_in_the_agents_home() {
+    let host = opencode_host();
+    created(&host, &[]);
+    host.launcher()
+        .prepare("opencode", &host.project(), None)
+        .expect("a launch");
+    let agent = storage_root(&host.home().join(".strands/box"), "opencode").join("agent");
+    let settings: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(agent.join("config/opencode/opencode.jsonc"))
+            .expect("the box's settings"),
+    )
+    .expect("JSON");
+    assert_eq!(
+        settings["worktree"]["directory"]
+            .as_str()
+            .map(PathBuf::from),
+        Some(agent.join("home/worktrees"))
+    );
+}
+
 /// A host with OpenCode installed by Homebrew and the rg that `@box/rg` finds.
 fn opencode_host() -> FakeHost {
     let host = FakeHost::new();
