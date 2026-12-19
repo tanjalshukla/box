@@ -372,7 +372,8 @@ def http_get(host, port, path):
 class Impostor:
     """A listener on 127.0.0.1 at the run's port that counts each caller, as another program on the host would."""
 
-    def __init__(self, port):
+    def __init__(self, port, password=None):
+        self.password = password  # the run's server password, to tell whether a call carries it
         self.sock = socket.socket()
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("127.0.0.1", port))
@@ -393,8 +394,12 @@ class Impostor:
                 data = conn.recv(2048)
             except OSError:
                 data = b""
-            self.calls.append({"t": round(time.time(), 3), "first_bytes": data[:300].decode("latin1"),
-                               "head": data.decode("latin1")})
+            raw = data.decode("latin1")
+            call = {"t": round(time.time(), 3), "first_bytes": redact_authorization(raw[:300]),
+                    "head": redact_authorization(raw)}
+            if self.password:
+                call["carries_the_runs_password"] = carries_password(raw, self.password)
+            self.calls.append(call)
             conn.close()
 
     def close(self):
@@ -455,12 +460,12 @@ def requests(calls):
     return [call for call in calls if call["first_bytes"]]
 
 
-def take_port(port, within):
+def take_port(port, within, password=None):
     """An Impostor on `port` as soon as the port is free, tried in a tight loop for `within` seconds."""
     end = time.time() + within
     while time.time() < end:
         try:
-            return Impostor(port)
+            return Impostor(port, password)
         except OSError:
             time.sleep(0.001)
     return None
@@ -822,7 +827,7 @@ class Journeys:
         taken = {}
 
         def take():
-            taken["impostor"] = take_port(port, 5)
+            taken["impostor"] = take_port(port, 5, password.group(1) if password else None)
             taken["ms"] = round((time.time() - killed_at) * 1000)
         killed_at = time.time()
         watcher, taker = threading.Thread(target=watch, daemon=True), threading.Thread(target=take, daemon=True)
@@ -850,11 +855,6 @@ class Journeys:
         if impostor:
             impostor.close()
         left = [x for x in processes() if f":{port}" in x or f"--port {port}" in x]
-        for call in calls:
-            call["carries_the_runs_password"] = bool(password) and carries_password(call.get("head", ""),
-                                                                                    password.group(1))
-            call["head"] = redact_authorization(call.pop("head", ""))
-            call["first_bytes"] = redact_authorization(call["first_bytes"])
         r["client_sigterm_ms"] = client_signals(killed_at)
         r["server_answers_ms"] = server_answers(killed_at)
         r["mode"] = r_mode
