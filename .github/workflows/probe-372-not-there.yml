@@ -1,0 +1,18 @@
+# Probe, never a PR: the whole suite with --no-fail-fast, fmt and clippy, on macOS and both Linux
+# architectures, for the branch that answers a refused lookup on macOS as not there.
+name: "Probe: 372 not there"
+on:
+  push:
+    branches: ["probe/372-not-there"]
+jobs:
+  full:
+    name: Full suite
+    permissions:
+      contents: read
+    uses: ./.github/workflows/rust-test-lint.yml
+    with:
+      ref: ${{ github.sha }}
+      fail_fast: false
+      filter: ""
+      os: '["ubuntu-24.04-arm", "ubuntu-24.04", "macos-latest"]'
+      run_lint: true
