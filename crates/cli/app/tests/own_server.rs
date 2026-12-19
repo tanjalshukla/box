@@ -176,7 +176,7 @@ fn the_client_exit_closes_the_lease_and_is_the_runs_exit() {
 #[test]
 fn a_server_that_exits_first_ends_its_client_before_it_calls_again() {
     let agent = Agent::new();
-    let mut launcher: Child = agent
+    let launcher: Child = agent
         .launcher("dies", "reconnect")
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
