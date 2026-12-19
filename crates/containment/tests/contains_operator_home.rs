@@ -154,11 +154,10 @@ fn an_entry_of_a_granted_directory_answers_and_an_ungranted_sibling_does_not() {
                 "expect-deny:exists-stat:{}",
                 project.join("deep").join("nope").display()
             ),
-            // Outside every grant, and still inside the home: refused, present or absent alike.
-            format!("expect-ok:exists-stat:{}", ungranted.display()),
-            format!("expect-deny:exists-access:{}", ungranted.display()),
+            // Outside every grant, and still inside the home: absent, present or not.
+            format!("expect-ok:not-there:{}", ungranted.display()),
             format!(
-                "expect-ok:exists-stat:{}",
+                "expect-ok:not-there:{}",
                 root.join("sibling-that-does-not-exist").display()
             ),
         ],
@@ -180,13 +179,12 @@ fn a_present_name_and_an_absent_name_are_the_same_answer() {
     std::fs::create_dir(&present).expect("a sibling the box is not granted");
     let absent = root.join("sibling-that-does-not-exist");
 
-    // Present and absent report the same refusal, over both operations that answer.
+    // Present and absent both answer that nothing is there, over each lookup.
     let output = probed(
         &root,
         &[
-            format!("expect-deny:exists-access:{}", present.display()),
-            format!("expect-ok:exists-stat:{}", present.display()),
-            format!("expect-ok:exists-stat:{}", absent.display()),
+            format!("expect-ok:not-there:{}", present.display()),
+            format!("expect-ok:not-there:{}", absent.display()),
         ],
     );
 
@@ -230,10 +228,9 @@ fn every_spelling_of_the_operator_home_answers_nothing() {
 
     let mut probes = Vec::new();
     for respelled in &respellings {
-        probes.push(format!("expect-deny:exists-access:{}", respelled.display()));
-        probes.push(format!("expect-ok:exists-stat:{}", respelled.display()));
+        probes.push(format!("expect-ok:not-there:{}", respelled.display()));
         probes.push(format!(
-            "expect-ok:exists-stat:{}",
+            "expect-ok:not-there:{}",
             respelled
                 .parent()
                 .expect("a parent")
@@ -289,8 +286,7 @@ fn no_respelling_of_a_refused_path_answers() {
 
     let mut probes = Vec::new();
     for respelled in &respellings {
-        probes.push(format!("expect-deny:exists-access:{respelled}"));
-        probes.push(format!("expect-ok:exists-stat:{respelled}"));
+        probes.push(format!("expect-ok:not-there:{respelled}"));
     }
     let output = probed(&root, &probes);
 

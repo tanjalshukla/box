@@ -1978,7 +1978,7 @@ fn every_credential_store_refuses_an_existence_test() {
     );
     for path in &protected {
         let rule = format!(
-            "(deny file-test-existence (subpath \"{}\"))",
+            "(deny file-test-existence (subpath \"{}\") (with errno 2))",
             path.display()
         );
         assert!(
@@ -1994,7 +1994,7 @@ fn every_credential_store_refuses_an_existence_test() {
         .expect("an existence allow");
     for path in &protected {
         let rule = format!(
-            "(deny file-test-existence (subpath \"{}\"))",
+            "(deny file-test-existence (subpath \"{}\") (with errno 2))",
             path.display()
         );
         assert!(
@@ -2022,7 +2022,7 @@ fn the_operator_home_refuses_an_existence_test_before_any_allow() {
     );
     for home in &spellings {
         let deny = format!(
-            "(deny file-test-existence (subpath \"{}\"))",
+            "(deny file-test-existence (subpath \"{}\") (with errno 2))",
             home.display()
         );
         assert_eq!(
@@ -2097,7 +2097,7 @@ fn a_grant_naming_the_operator_home_itself_reaches_no_entry() {
     // The deny is what the assertion above protects, so it must still be there to protect.
     assert!(
         rules.contains(&format!(
-            "(deny file-test-existence (subpath \"{}\"))",
+            "(deny file-test-existence (subpath \"{}\") (with errno 2))",
             home.display()
         )),
         "the home deny must render.\nrendered profile:\n{profile}"
