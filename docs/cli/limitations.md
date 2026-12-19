@@ -80,6 +80,7 @@ after a run:
 | --- | --- |
 | `.git/hooks/*`, and `.git/config` (`core.hooksPath`, `core.fsmonitor`, aliases) | `git`. Even `git status` runs `core.fsmonitor`, and `git status` doesn't list either file. |
 | The agent's project settings, such as Claude Code's `.claude/settings.json` and `.mcp.json` | Your agent, the next time you run it in the project outside the box. For Claude Code, they also set the next box run's permissions. |
+| OpenCode's project settings: `opencode.json` and `opencode.jsonc`, with their `plugin`, `mcp`, `formatter`, and `lsp` entries, and `.opencode/`, with its `plugin/` and `plugins/` code and its `command/` and `commands/` files | OpenCode, the next time you run it in the project outside the box. It loads a plugin as soon as it starts, with no prompt, and it runs the `` !`...` `` lines of a command file when you use the command. |
 | `package.json` scripts, `.npmrc` | `npm install`, `npm test`, and the like. |
 | `Makefile`, `build.rs`, `.cargo/config.toml`, other build files | `make`, `cargo build`, and other build tools. |
 | `.envrc` | `direnv`, as soon as you `cd` into the project. |
