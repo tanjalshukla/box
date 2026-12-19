@@ -4,7 +4,7 @@
 set -u
 OUT=$RUNNER_TEMP/out
 mkdir -p "$OUT"
-bash "$GITHUB_WORKSPACE/probe/opencode-e2e/ci.sh" terminal
+bash "$GITHUB_WORKSPACE/probe/opencode-e2e/ci.sh" terminal-outside-home
 status=$?
 E2E_ROOT=$RUNNER_TEMP/oc-e2e
 ps -axo pid,ppid,pgid,sess,command | grep -E 'opencode|strands-box' | grep -v grep > "$OUT/left-processes.txt"

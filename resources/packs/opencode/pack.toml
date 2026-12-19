@@ -74,6 +74,8 @@ TMPDIR = "${{ storage.tmp }}"
 SHELL = "${{ box }}/bin/bash"
 PATH = "${{ tool.rg.root }}:${{ tool.git.root }}:/usr/bin:/bin"
 OPENCODE_DISABLE_AUTOUPDATE = "1"
+# Probe only: the debug log names why the terminal helper is unavailable.
+OPENCODE_LOG_LEVEL = "DEBUG"
 # No fetch of the model list from models.opencode.ai; the binary carries a snapshot.
 OPENCODE_DISABLE_MODELS_FETCH = "1"
 # Machines run the model's shell and file tools on other computers, outside the box. Release builds

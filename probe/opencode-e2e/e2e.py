@@ -543,6 +543,18 @@ class Journeys:
         return ("pass" if ok else "fail"), (f"terminal request statuses {statuses}; clock on screen {bool(clock)}; "
                                             f"{len(lines)} terminal error lines"), r
 
+    def j_terminal_outside_home(self, d):
+        # The panel from a project outside the home folder, which the macOS interface needs to start (blocker 7).
+        project = f"/{'private/' if sys.platform == 'darwin' else ''}tmp/oc-e2e-outside-home/project"
+        if not os.path.isdir(f"{project}/.git"):
+            os.makedirs(project, exist_ok=True)
+            subprocess.run(["git", "init", "-q", project], check=True)
+            open(f"{project}/README.md", "w").write("# e2e project outside the home\n")
+            subprocess.run(["git", "-C", project, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", project, "-c", "user.email=e2e@example.invalid", "-c", "user.name=e2e",
+                            "commit", "-q", "-m", "base"], check=True)
+        return self.j_terminal(d, project)
+
     def j_mcp(self, d):
         os.environ["OPENCODE_CONFIG_DIR"] = HOSTCFG
         try:
