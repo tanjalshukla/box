@@ -1,7 +1,7 @@
 //! JSON with comments and trailing commas, read as `jsonc-parser` reads it for OpenCode.
 
-/// `text` as plain JSON, with each comment and each comma before a closing `}` or `]` removed
-/// outside strings, or why `jsonc-parser` would refuse it.
+/// `text` as plain JSON, with each comment and each comma before a closing `}` or `]` blanked
+/// outside strings so that an error keeps its line and column, or why `jsonc-parser` would refuse it.
 pub(crate) fn to_json(text: &str) -> Result<String, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut json = String::with_capacity(text.len());
@@ -24,21 +24,24 @@ pub(crate) fn to_json(text: &str) -> Result<String, String> {
                 comma = None;
             }
             '/' if chars.peek() == Some(&'/') => {
+                json.push(' ');
                 // ends at LF or CR, as in jsonc-parser
-                while chars.next_if(|next| !matches!(next, '\n' | '\r')).is_some() {}
+                while let Some(next) = chars.next_if(|next| !matches!(next, '\n' | '\r')) {
+                    blank(&mut json, next);
+                }
             }
             '/' if chars.peek() == Some(&'*') => {
                 chars.next();
+                json.push_str("  ");
                 let mut star = false;
                 loop {
                     let next = chars.next().ok_or("a comment has no closing */")?;
+                    blank(&mut json, next);
                     if star && next == '/' {
                         break;
                     }
                     star = next == '*';
                 }
-                // parts two tokens, as white space does
-                json.push(' ');
             }
             ',' => {
                 comma = trails(&json).then_some(json.len());
@@ -58,6 +61,16 @@ pub(crate) fn to_json(text: &str) -> Result<String, String> {
         }
     }
     Ok(json)
+}
+
+/// Push the white space that stands in for `c` of a comment: a line end as it is, else a space
+/// for each of its bytes.
+fn blank(json: &mut String, c: char) {
+    if matches!(c, '\n' | '\r') {
+        json.push(c);
+    } else {
+        json.extend(std::iter::repeat_n(' ', c.len_utf8()));
+    }
 }
 
 /// Whether a comma after `json` may trail: it follows a value, not `[`, `{`, `,`, or `:`.
@@ -102,8 +115,28 @@ mod tests {
             "[1,,]",
             "{\"a\":,}",
             "{\"a\": 1 / 2}",
+            "{\"a\": 1/**/2}",
+            "{\"a\": tr/* */ue}",
         ] {
             assert!(parsed(text).is_err(), "{text}");
+        }
+    }
+
+    /// **An error in the file names its own line and column**, past comments of any length.
+    #[test]
+    fn an_error_names_the_line_and_column_of_the_file() {
+        for text in [
+            "{\n  /* one\n  two */\n  \"a\": nope\n}",
+            "{\n  // é and a comment\n  \"a\": /* é */ nope\n}",
+        ] {
+            let error = serde_json::from_str::<serde_json::Value>(&to_json(text).expect("JSONC"))
+                .expect_err("not JSON");
+            let line = text.lines().nth(error.line() - 1).expect("the line");
+            let start = line.find("nope").expect("the error is on its line") + 1;
+            assert!(
+                (start..start + 4).contains(&error.column()),
+                "{text:?}: {error}"
+            );
         }
     }
 
