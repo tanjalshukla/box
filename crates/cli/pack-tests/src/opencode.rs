@@ -142,12 +142,8 @@ fn an_opencode_run_copies_the_hosts_instructions_skills_and_kept_settings_and_no
             copy.display()
         );
     }
-    let settings: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(config.join("opencode.json")).expect("the settings"),
-    )
-    .expect("JSON");
     assert_eq!(
-        settings,
+        json(&config.join("opencode.jsonc")),
         serde_json::json!({"model": "anthropic/claude-x", "agent": {"review": {"prompt": "Review."}}})
     );
     assert_eq!(
@@ -207,17 +203,90 @@ fn an_opencode_run_keeps_its_worktrees_in_the_agents_home() {
         .prepare("opencode", &host.project(), None)
         .expect("a launch");
     let agent = storage_root(&host.home().join(".strands/box"), "opencode").join("agent");
-    let settings: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(agent.join("config/opencode/opencode.jsonc"))
-            .expect("the box's settings"),
-    )
-    .expect("JSON");
+    let settings = json(&agent.join("config/opencode/opencode.json"));
     assert_eq!(
         settings["worktree"]["directory"]
             .as_str()
             .map(PathBuf::from),
         Some(agent.join("home/worktrees"))
     );
+}
+
+/// **With no model of yours, the box's OpenCode takes a model of the profile's provider**, and for
+/// Bedrock a global inference profile, so the first prompt does not go to OpenCode's free model.
+#[test]
+fn an_opencode_box_with_no_model_of_yours_takes_one_of_its_providers() {
+    for (option, model, small_model) in [
+        (
+            None,
+            "amazon-bedrock/global.anthropic.claude-sonnet-5-5",
+            "amazon-bedrock/global.anthropic.claude-haiku-5-5",
+        ),
+        (
+            Some("anthropic"),
+            "anthropic/claude-sonnet-5-5",
+            "anthropic/claude-haiku-5-5",
+        ),
+    ] {
+        let host = opencode_host();
+        created(
+            &host,
+            &option
+                .map(|value| vec![("opencode.host", value)])
+                .unwrap_or_default(),
+        );
+        host.launcher()
+            .prepare("opencode", &host.project(), None)
+            .expect("a launch");
+        let config = storage_root(&host.home().join(".strands/box"), "opencode")
+            .join("agent/config/opencode");
+        assert_eq!(configured(&config, "model").as_deref(), Some(model));
+        assert_eq!(
+            configured(&config, "small_model").as_deref(),
+            Some(small_model)
+        );
+    }
+}
+
+/// **Your OpenCode model replaces the pack's**: the imported settings go in the file that OpenCode
+/// reads after the pack's.
+#[test]
+fn an_opencode_model_from_your_settings_replaces_the_packs() {
+    let host = opencode_host();
+    created(&host, &[("opencode.import-settings", "true")]);
+    write(
+        &host.home().join(".config/opencode/opencode.json"),
+        r#"{"model":"amazon-bedrock/us.anthropic.claude-opus-5-5"}"#,
+    );
+    host.launcher()
+        .prepare("opencode", &host.project(), None)
+        .expect("a launch");
+    let config =
+        storage_root(&host.home().join(".strands/box"), "opencode").join("agent/config/opencode");
+    assert_eq!(
+        configured(&config, "model").as_deref(),
+        Some("amazon-bedrock/us.anthropic.claude-opus-5-5")
+    );
+    assert_eq!(
+        configured(&config, "small_model").as_deref(),
+        Some("amazon-bedrock/global.anthropic.claude-haiku-5-5")
+    );
+}
+
+/// The value of `key` that OpenCode takes from the box's configuration folder `config`: it reads
+/// opencode.json, then opencode.jsonc, and a later file's value wins.
+fn configured(config: &Path, key: &str) -> Option<String> {
+    ["opencode.jsonc", "opencode.json"].iter().find_map(|name| {
+        let file = config.join(name);
+        file.exists()
+            .then(|| json(&file)[key].as_str().map(str::to_string))
+            .flatten()
+    })
+}
+
+/// The JSON in `file`.
+fn json(file: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(file).expect("a file")).expect("JSON")
 }
 
 /// A host with OpenCode installed by Homebrew and the rg that `@box/rg` finds.
@@ -241,13 +310,9 @@ fn created(host: &FakeHost, options: &[(&str, &str)]) {
         .expect("a write");
 }
 
-/// Each file that the box's opencode.jsonc names in `instructions`, resolved.
+/// Each file that the box's opencode.json names in `instructions`, resolved.
 fn instructions(config: &Path) -> Vec<PathBuf> {
-    let settings: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(config.join("opencode.jsonc")).expect("the box's settings"),
-    )
-    .expect("JSON");
-    settings["instructions"]
+    json(&config.join("opencode.json"))["instructions"]
         .as_array()
         .expect("the instructions")
         .iter()

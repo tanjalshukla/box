@@ -1,0 +1,36 @@
+# `box profile create opencode` asks these questions. A run never reads this file.
+[starter]
+name = "@box/opencode"
+label = "OpenCode"
+packs = ["@box/opencode"]
+ask = ["bedrock.region", "bedrock.sign-in", "opencode.import-mcp"]
+
+# OpenCode's Bedrock provider takes AWS_REGION, then AWS_DEFAULT_REGION, when its settings name no
+# region (core/src/plugin/provider/amazon-bedrock.ts).
+[[source]]
+id = "aws-region"
+label = "Region"
+input = "bedrock.region"
+places = [
+  { env = "AWS_REGION" },
+  { env = "AWS_DEFAULT_REGION" },
+]
+
+# No detect: OpenCode's settings name a provider only inside the model's name, such as
+# amazon-bedrock/..., and detection matches a whole value.
+[[question]]
+id = "provider"
+prompt = "Which model provider should OpenCode use?"
+default = "bedrock"
+
+[[question.choice]]
+id = "bedrock"
+label = "Amazon Bedrock"
+packs = ["@box/bedrock"]
+options = { "opencode.host" = "amazon-bedrock" }
+
+[[question.choice]]
+id = "anthropic"
+label = "The Anthropic API"
+packs = ["@box/anthropic"]
+options = { "opencode.host" = "anthropic" }

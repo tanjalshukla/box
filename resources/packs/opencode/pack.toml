@@ -19,6 +19,13 @@ program = "opencode"
 search = [{ env = "PATH" }]
 installation = ["npm"]
 
+# OpenCode's own name for the provider, which picks the default model below.
+[inputs.opencode.host]
+description = "The model provider that OpenCode uses."
+type = "string"
+values = ["amazon-bedrock", "anthropic"]
+default = "amazon-bedrock"
+
 # OpenCode's global configuration folder: OPENCODE_CONFIG_DIR, else ~/.config/opencode
 # (util/src/global.ts). XDG_CONFIG_HOME also moves it, which this draft does not follow yet.
 [inputs.opencode.config]
@@ -140,6 +147,11 @@ read = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.r
 read_file = ["${{ pack }}/box.md"]
 exec = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
 
+# The box's configuration folder holds two files. OpenCode reads opencode.json, then opencode.jsonc,
+# then a project's opencode.json, and a later file's value wins (core/src/config.ts). The pack's
+# own values go in opencode.json, and what comes from your OpenCode configuration goes in
+# opencode.jsonc, so yours replaces the pack's.
+
 # Your MCP servers in OpenCode's global configuration, both files OpenCode reads there, in the
 # order it reads them, so a server in opencode.jsonc replaces one of its name in opencode.json.
 # box declares each one the box can run, and lists each one it skips. A project's opencode.json
@@ -147,24 +159,23 @@ exec = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.r
 [[mcp-servers]]
 format = "opencode"
 file = "${{ inputs.opencode.config }}/opencode.json"
-target = "config/opencode/opencode.json"
+target = "config/opencode/opencode.jsonc"
 when = { variable = "inputs.opencode.import-mcp", equals = "true" }
 
 [[mcp-servers]]
 format = "opencode"
 file = "${{ inputs.opencode.config }}/opencode.jsonc"
-target = "config/opencode/opencode.json"
+target = "config/opencode/opencode.jsonc"
 when = { variable = "inputs.opencode.import-mcp", equals = "true" }
 
 # What the box does, and the profile to change (docs/design/cli/decisions.md#an-agent-pack-tells-its-agent-about-the-box).
 # OpenCode has no flag that adds to its prompt, and a profile's OPENCODE_CONFIG_CONTENT replaces a
-# pack's, so the guidance is an `instructions` entry in opencode.jsonc, which OpenCode reads after
-# opencode.json in its configuration folder. OpenCode adds the files that each configuration file's
-# `instructions` names, so your own global AGENTS.md still applies, and each run sets the entry
-# again and reads box.md from this folder.
+# pack's, so the guidance is an `instructions` entry. OpenCode adds the files that each
+# configuration file's `instructions` names, so your own global AGENTS.md still applies, and each
+# run sets the entry again and reads box.md from this folder.
 [[storage.files]]
-source = "${{ pack }}/opencode.jsonc"
-target = "config/opencode/opencode.jsonc"
+source = "${{ pack }}/opencode.json"
+target = "config/opencode/opencode.json"
 kind = "json"
 
 [[storage.files.set]]
@@ -176,6 +187,32 @@ value = ["${{ pack }}/box.md", "${{ storage.config }}/opencode/box-profile.toml"
 [[storage.files.set]]
 key = ["worktree", "directory"]
 value = "${{ storage.home }}/worktrees"
+
+# A model of the profile's provider. With no model set, OpenCode takes the last session's, else the
+# first model in its list (core/src/model.ts), a free one of OpenCode's own service, so the first
+# prompt fails: "Free usage limit reached". A model from your OpenCode configuration or a project
+# replaces this one. Bedrock's ids are global inference profiles, which every region serves; a
+# regional one, such as us., is refused outside its regions. small_model names the model for
+# session titles, which OpenCode otherwise takes from its list.
+[[storage.files.set]]
+key = ["model"]
+value = "amazon-bedrock/global.anthropic.claude-sonnet-5-5"
+when = { variable = "inputs.opencode.host", equals = "amazon-bedrock" }
+
+[[storage.files.set]]
+key = ["small_model"]
+value = "amazon-bedrock/global.anthropic.claude-haiku-5-5"
+when = { variable = "inputs.opencode.host", equals = "amazon-bedrock" }
+
+[[storage.files.set]]
+key = ["model"]
+value = "anthropic/claude-sonnet-5-5"
+when = { variable = "inputs.opencode.host", equals = "anthropic" }
+
+[[storage.files.set]]
+key = ["small_model"]
+value = "anthropic/claude-haiku-5-5"
+when = { variable = "inputs.opencode.host", equals = "anthropic" }
 
 # The profile line. A copy holds no placeholder, and the box's shell gets none of the agent's
 # variables, so the model cannot read the profile from the environment; each run writes it here.
@@ -268,10 +305,10 @@ when = { variable = "inputs.opencode.import-skills", equals = "true" }
 # spellings: no key that holds a command (formatter, lsp), a credential (provider), a package to
 # install (plugin), a host path (instructions), or a data flow (share). Each run adds a kept value
 # that the copy lacks and never changes one that is there, so the row can share its file with the
-# MCP import. opencode.jsonc is not read: one row per target, and the guidance holds that file.
+# MCP import. Your opencode.jsonc is not read: a target takes one such row.
 [[storage.files]]
 source = "${{ inputs.opencode.config }}/opencode.json"
-target = "config/opencode/opencode.json"
+target = "config/opencode/opencode.jsonc"
 kind = "json"
 optional = true
 fill = true

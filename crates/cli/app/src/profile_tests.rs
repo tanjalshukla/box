@@ -6707,8 +6707,9 @@ mod on_the_host {
                 "mine",
                 vec![
                     "isn't a starter, so box can't tell which agent it runs. Create the profile from one of these starters:",
-                    "  box profile create mine --with claude   Claude Code",
-                    "  box profile create mine --with codex    Codex",
+                    "  box profile create mine --with claude     Claude Code",
+                    "  box profile create mine --with codex      Codex",
+                    "  box profile create mine --with opencode   OpenCode",
                 ],
             ),
         ] {
@@ -6744,7 +6745,7 @@ mod on_the_host {
             .into_iter()
             .map(|starter| starter.name)
             .collect();
-        assert_eq!(names, ["claude", "@box/codex", "kiro"]);
+        assert_eq!(names, ["claude", "@box/codex", "kiro", "opencode"]);
         let text = host
             .launcher()
             .prepare("codex", &host.project(), None)

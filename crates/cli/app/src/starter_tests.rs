@@ -1222,7 +1222,7 @@ fn a_profile_without_a_starter_asks_and_records_each_input_with_a_warning() {
 }
 
 #[test]
-fn the_claude_and_codex_starters_ask_how_the_box_signs_in_to_bedrock() {
+fn each_shipped_starter_with_a_bedrock_choice_asks_how_the_box_signs_in_to_bedrock() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let lookup = shipped_lookup(directory.path().join(".strands/box/packs"));
     let path = directory
@@ -1231,7 +1231,7 @@ fn the_claude_and_codex_starters_ask_how_the_box_signs_in_to_bedrock() {
     let mut host = crate::host::Host::current();
     host.set_home(directory.path().to_path_buf());
     let workspace = directory.path().join("project");
-    for starter_name in ["@box/claude", "@box/codex"] {
+    for starter_name in ["@box/claude", "@box/codex", "@box/opencode"] {
         let starter = Starter::load(starter_name, &lookup).expect("a shipped starter");
         assert!(
             starter.ask.iter().any(|name| name == "bedrock.sign-in"),
@@ -1289,6 +1289,7 @@ fn each_shipped_starter_that_imports_mcp_servers_asks_for_it_off_by_default_and_
         ("@box/claude", "claude.import-mcp"),
         ("@box/codex", "codex.import-mcp"),
         ("@box/kiro", "kiro.import-mcp"),
+        ("@box/opencode", "opencode.import-mcp"),
     ] {
         let starter = Starter::load(pack, &lookup).expect("a shipped starter");
         assert!(starter.ask.iter().any(|name| name == input), "{pack}");
@@ -1400,6 +1401,9 @@ fn each_path_through_each_shipped_starter_writes_a_profile_that_resolves() {
     let host = crate::FakeHost::new();
     // Kiro CLI's starter reads a runtime folder that Kiro CLI fills on the host.
     std::fs::create_dir_all(host.home().join(".kiro-runtime")).expect("a runtime folder");
+    // OpenCode is a Bun program whose packed libraries the pack reads, and it starts rg itself.
+    opencode_program(&host.brew().join("bin/opencode"));
+    crate::test_support::binary(&host.home().join(".cargo/bin/rg"));
     let lookup = shipped_lookup(host.home().join(".strands/box/packs"));
     let menu = Menu::load(&lookup).expect("the shipped menu");
     assert!(!menu.starters.is_empty());
@@ -1438,6 +1442,18 @@ fn each_path_through_each_shipped_starter_writes_a_profile_that_resolves() {
             }
         }
     }
+}
+
+/// Write at `path` a Bun program for this host that packs one native library, as OpenCode does.
+#[cfg(target_os = "macos")]
+fn opencode_program(path: &std::path::Path) {
+    use strands_box_cli_profile::bun_table::{System, fixture};
+    let system = System::host();
+    let library = fixture::library(system, b"opentui");
+    let name = format!("/$bunfs/root/libopentui.{}", system.library_extension());
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
+    std::fs::write(path, fixture::program(system, &[(&name, 5, &library)])).expect("a program");
+    crate::test_support::executable(path);
 }
 
 #[cfg(target_os = "macos")]
