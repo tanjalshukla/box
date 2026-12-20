@@ -9,7 +9,7 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::os::fd::AsRawFd as _;
-use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::Arc;
@@ -33,6 +33,9 @@ const READY_LIMIT: Duration = Duration::from_secs(60);
 
 /// How long the server has to stop once its client is gone, and again after `SIGTERM`.
 const STOP_LIMIT: Duration = Duration::from_secs(3);
+
+/// How often the launcher of a direct command looks for the box that started it.
+const BOX_CHECK: Duration = Duration::from_secs(1);
 
 /// The longest first line the server may print; a longer one names no URL.
 const READY_LINE_LIMIT: u64 = 4096;
@@ -220,11 +223,10 @@ impl Request {
     }
 
     /// Start the server, wait for it to name its URL, start the client, and stay until it exits;
-    /// a direct command becomes the agent's program, with no server and no client flag.
+    /// a direct command runs with no server and no client flag.
     fn run(&self) -> Result<ExitCode, String> {
         if self.runs_as_given() {
-            let error = Command::new(&self.client[0]).args(&self.client[1..]).exec();
-            return Err(format!("starting the agent: {error}"));
+            return self.run_as_given();
         }
         let password = password()?;
         let wake = Wake::new()?;
@@ -311,6 +313,38 @@ impl Request {
             }
         }
     }
+
+    /// Run a direct command as this process's child, pass it each stop signal, and end it once the
+    /// box that started this process is gone; exit as the command exits.
+    fn run_as_given(&self) -> Result<ExitCode, String> {
+        let wake = Wake::new()?;
+        // The box: on macOS, a box that is killed ends none of its agent's processes, so a direct
+        // command that serves, such as `opencode serve`, would stay and listen.
+        let the_box = std::os::unix::process::parent_id();
+        let mut agent = Command::new(&self.client[0])
+            .args(&self.client[1..])
+            .spawn()
+            .map_err(|error| format!("starting the agent: {error}"))?;
+        loop {
+            if let Some(signal) = wake.stop_signal() {
+                send(&agent, signal);
+            }
+            match agent.try_wait() {
+                Ok(None) => {}
+                Ok(Some(status)) => return Ok(exit_code(status)),
+                Err(error) => {
+                    let _ = agent.kill();
+                    return Err(format!("waiting for the agent: {error}"));
+                }
+            }
+            if std::os::unix::process::parent_id() != the_box {
+                send(&agent, libc::SIGTERM);
+                stop(&mut agent, &wake);
+                return Ok(signal_exit(libc::SIGTERM));
+            }
+            wake.wait(Some(BOX_CHECK));
+        }
+    }
 }
 
 /// A run's password, 32 random bytes in URL-safe base64, which never leaves this process tree.
@@ -331,7 +365,7 @@ fn password() -> Result<String, String> {
 struct Wake {
     reader: std::io::PipeReader,
     writer: std::io::PipeWriter,
-    /// The last `SIGTERM` or `SIGHUP`, which the launcher passes to both children.
+    /// The last `SIGTERM` or `SIGHUP`, which the launcher passes to each child.
     stop: Arc<AtomicUsize>,
 }
 
@@ -481,16 +515,16 @@ fn names(line: &str, key: &str, url: &str) -> bool {
     })
 }
 
-/// End `server`, whose lease is closed: it has [`STOP_LIMIT`] to stop on its own, then as long
+/// End `child`, which was told to stop: it has [`STOP_LIMIT`] to stop on its own, then as long
 /// again after `SIGTERM`, then `SIGKILL`.
-fn stop(server: &mut Child, wake: &Wake) {
+fn stop(child: &mut Child, wake: &Wake) {
     for signal in [None, Some(libc::SIGTERM)] {
         if let Some(signal) = signal {
-            send(server, signal);
+            send(child, signal);
         }
         let until = Instant::now() + STOP_LIMIT;
         loop {
-            if !matches!(server.try_wait(), Ok(None)) {
+            if !matches!(child.try_wait(), Ok(None)) {
                 return;
             }
             let left = until.saturating_duration_since(Instant::now());
@@ -500,8 +534,8 @@ fn stop(server: &mut Child, wake: &Wake) {
             wake.wait(Some(left));
         }
     }
-    let _ = server.kill();
-    let _ = server.wait();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Send `signal` to `child`, which this process has not reaped, so its ID names no other process.

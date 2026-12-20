@@ -30,6 +30,8 @@ printf '%s' "$FAKE_PASSWORD" > "$dir/client.password"
 printf '%s\n' "$*" > "$dir/client.args"
 case $mode in
   exit7) exit 7 ;;
+  # A server of its own, as `opencode serve` is: it reads no input and stops only on a signal.
+  forever) exec sleep 3600 ;;
   reconnect)
     # OpenCode's client calls its server again 1 s after the server dies, with the password.
     while [ ! -e "$dir/server.exiting" ]; do sleep 0.01; done
@@ -171,8 +173,8 @@ fn the_client_exit_closes_the_lease_and_is_the_runs_exit() {
     assert_ne!(password, "set-before-the-launcher-not-secret");
 }
 
-/// **A direct command runs as given, as the agent's program itself**: no server starts, the
-/// client gets no `--server` and no password, and its exit is the run's exit.
+/// **A direct command runs as given**: no server starts, the client gets no `--server` and no
+/// password, and its exit is the run's exit.
 #[test]
 fn a_direct_command_runs_as_given_with_no_server() {
     let agent = Agent::new();
@@ -186,6 +188,59 @@ fn a_direct_command_runs_as_given_with_no_server() {
         "set-before-the-launcher-not-secret",
         "the launcher made a password"
     );
+}
+
+/// **A direct command ends once the box that started it is gone**, as `opencode serve` must: on
+/// macOS a killed box ends none of its agent's processes, so a server of its own would stay.
+#[test]
+fn a_direct_command_ends_once_the_box_that_started_it_is_gone() {
+    let agent = Agent::new();
+    let mut launcher = agent.launcher("good", "direct");
+    launcher.args(["x", "forever"]);
+    // The box: a parent that starts the launcher, then is killed.
+    let mut the_box = Command::new("/bin/sh");
+    the_box
+        .args(["-c", "\"$@\" & wait", "sh"])
+        .arg(launcher.get_program())
+        .args(launcher.get_args())
+        .stdin(Stdio::null());
+    for (name, value) in launcher.get_envs() {
+        if let Some(value) = value {
+            the_box.env(name, value);
+        }
+    }
+    let mut the_box = the_box.spawn().expect("the box starts");
+    wait_for(&agent.path("client.pid"));
+    let command = agent.read("client.pid");
+    the_box.kill().expect("the box is killed");
+    the_box.wait().expect("the box is gone");
+    let until = Instant::now() + Duration::from_secs(10);
+    while alive(&command) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let stayed = alive(&command);
+    if stayed {
+        let _ = Command::new("kill").arg(command.trim()).status();
+    }
+    assert!(!stayed, "the direct command outlived its box");
+}
+
+/// **A stop signal to the launcher reaches its direct command**, and the run ends with it.
+#[test]
+fn a_stop_signal_to_the_launcher_reaches_its_direct_command() {
+    let agent = Agent::new();
+    let launcher = agent
+        .launcher("good", "direct")
+        .args(["x", "forever"])
+        .spawn()
+        .expect("box __own-server starts");
+    wait_for(&agent.path("client.pid"));
+    let command = agent.read("client.pid");
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(launcher.id()).expect("a pid"));
+    nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGTERM).expect("a signal");
+    let output = launcher.wait_with_output().expect("the launcher exits");
+    assert!(!alive(&command), "the direct command outlived the signal");
+    assert_eq!(output.status.code(), Some(128 + 15), "{output:?}");
 }
 
 /// **When the server exits first, the client ends at once**, so a program that takes the port

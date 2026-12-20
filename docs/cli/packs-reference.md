@@ -94,7 +94,7 @@ direct-commands = ["acp", "debug paths"]
 | `ready-key` | The server's first line on standard output is a JSON object, and this key holds the URL it serves, such as `{"url":"http://127.0.0.1:50123"}`. Any other first line, or none, stops the run with exit status 3, and the agent never starts. |
 | `client-flag` | The agent's flag that takes the server's URL. `box` puts it and the URL after the agent's program. |
 | `password-variable` | The variable that holds a new random password for each run, which `box` gives to the server and the agent and to nothing else. It cannot be `HOME`, `PATH`, `SHELL`, `TMPDIR`, or a name that Box Core sets. |
-| `direct-commands` | Optional. The agent's commands that call no server, each as its words with no flag, such as `"debug paths"`. When the arguments after the agent's program start with one, after any flags such as `--print-logs`, `box` starts no server and adds no `client-flag`, and the command runs as given. |
+| `direct-commands` | Optional. The agent's commands that call no server, each as its words with no flag, such as `"debug paths"`. When the arguments after the agent's program start with one, after any flags such as `--print-logs`, `box` starts no server and adds no `client-flag`, and the command runs as given. It still ends with the run, also when the `box` process is killed. |
 
 Each key but `direct-commands` is required, and each holds literal text, with no placeholders.
 When the agent exits, the server's standard input closes, which tells it to stop. When the server
