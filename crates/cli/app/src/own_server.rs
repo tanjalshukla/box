@@ -206,11 +206,17 @@ impl Request {
         })
     }
 
-    /// Whether the agent's arguments, the words after its program, start with a direct command.
+    /// Whether the agent's arguments, after the flags before its command such as `--print-logs`,
+    /// start with a direct command.
     fn runs_as_given(&self) -> bool {
+        let arguments = &self.client[1..];
+        let flags = arguments
+            .iter()
+            .take_while(|word| word.as_encoded_bytes().starts_with(b"-") && *word != "--")
+            .count();
         self.direct_commands
             .iter()
-            .any(|words| self.client[1..].starts_with(words))
+            .any(|words| arguments[flags..].starts_with(words))
     }
 
     /// Start the server, wait for it to name its URL, start the client, and stay until it exits;

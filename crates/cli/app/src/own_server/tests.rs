@@ -60,8 +60,9 @@ fn only_the_runs_own_url_starts_the_client() {
     }
 }
 
-/// **A direct command matches the words right after the agent's program, and only all of them**:
-/// `debug paths` runs `debug paths --json` as given, not `debug`, `debug agents`, or `run acp`.
+/// **A direct command matches the words after the agent's leading flags, and only all of them**:
+/// `debug paths` runs `debug paths --json` and `--print-logs debug paths` as given, not `debug`,
+/// `debug agents`, `run acp`, or `-- acp`.
 #[test]
 fn a_direct_command_matches_its_own_words_only() {
     let request = |arguments: &[&str]| {
@@ -95,7 +96,10 @@ fn a_direct_command_matches_its_own_words_only() {
         (&["debug"], false),
         (&["debug", "agents"], false),
         (&["run", "acp"], false),
-        (&["--print-logs", "acp"], false),
+        (&["--print-logs", "acp"], true),
+        (&["--print-logs", "debug", "paths"], true),
+        (&["--print-logs", "run", "acp"], false),
+        (&["--", "acp"], false),
         (&[], false),
     ] {
         assert_eq!(request(arguments).runs_as_given(), direct, "{arguments:?}");
