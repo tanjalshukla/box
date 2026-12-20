@@ -241,8 +241,9 @@ runtime = "bun"
 ```
 
 `runtime` is `"bun"`, for a program that `bun build --compile` made, such as OpenCode. Before the
-run, `box` reads the table of files inside the program file, and copies each native library to
-`~/.strands/box/code/<sha256 of the program file>/` under the name that Bun looks for. It points
+run, `box` reads the table of files inside the program file, and copies each native library that
+the program can load to `~/.strands/box/code/<sha256 of the program file>/` under the name that
+Bun looks for. On Linux, `box` leaves out a library built for the other C library, glibc or musl. It points
 `BUN_TMPDIR` at that folder, and the agent can read the folder and load the copies, but not write
 there. Bun finds each copy and writes nothing. `box` runs no part of the program to do this, and
 it copies only libraries, not other files that the program packs, such as helper programs, unless
@@ -373,7 +374,7 @@ optional = true
 | `when` | Copy only when the condition holds, as in [`when`](profiles-reference.md#when). |
 | `sync` | `true` brings the copy up to date with your file on each run. Without it, the copy is made once. On a row with `keep`, each run brings each kept value up to date, and the rest of the file stays as the agent left it. Not on a row with `kind` and no `keep`, or with `fill`, and no `set` row on a kept value. |
 | `exclude` | Names that a folder copy leaves out, such as `["mcp.json"]`. Each is one file or folder name, with no `/` and no `*`, `?`, or `[`: a name is matched whole, not as a pattern, and without regard to case. The copy leaves out every entry of that name at any depth, on the first copy and on each `sync`. An `exclude` added to a row whose copy is already in storage does not delete what it names from the box: each `box run` and `box profile show` name the file it kept until you delete it in storage. Only on a row with `sync = true`, and not on a row with `kind`, `keep`, `set`, or `fill`. A source that is one file stops the run. |
-| `kind` | `"json"` or `"toml"`. Required with `keep`, `set`, or `fill`, and refused without them. A `"json"` file must hold an object: `null` or a list reads as a file that is not JSON. |
+| `kind` | `"json"`, `"jsonc"`, or `"toml"`. Required with `keep`, `set`, or `fill`, and refused without them. `"jsonc"` reads your file as JSON that can hold comments and trailing commas, as OpenCode reads its own files; the copy is plain JSON. A `"json"` or `"jsonc"` file must hold an object: `null` or a list reads as a file that is not JSON. |
 | `keep` | The values to copy, as a list of key lists. Without it, the whole file is copied. See [Copy only part of a settings file](#copy-only-part-of-a-settings-file). |
 | `fill` | `true` adds each `keep` value that the copy lacks, on every run. See [Add missing values on every run](#add-missing-values-on-every-run). |
 | `[[storage.files.set]]` | Rows of `key` and `value` that write a value into the copy on every run. See [Set a value in the copy on every run](#set-a-value-in-the-copy-on-every-run). |

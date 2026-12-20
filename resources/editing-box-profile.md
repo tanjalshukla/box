@@ -1000,11 +1000,11 @@ host source alone does not update an existing ordinary copy.
 | `target` | Declared storage directory followed by a relative path, such as `config/skills`; a placeholder below the directory may fill one component, such as `config/projects/${{ workspace.dashed }}/memory` |
 | `optional` | Skip a missing source, or an unsafe directory prefix read from an environment input, instead of failing |
 | `when` | Apply the row only when its condition holds |
-| `kind` | `json` or `toml` when selecting or rewriting structured values |
+| `kind` | `json`, `jsonc` (JSON with comments and trailing commas), or `toml` when selecting or rewriting structured values |
 | `keep` | Array of key paths to retain, such as `[["theme"], ["spinnerVerbs", "mode"]]`; requires `kind` |
 | `sync` | Copy changed host files on every run; beside `keep`, bring each kept value up to date on every run instead; needs `keep` when `kind` is set; cannot combine with `fill` or with a `set` key on a kept value |
 | `exclude` | File or folder names a folder copy leaves out at any depth, such as `["mcp.json"]`, also on each `sync`; one whole name each, matched without regard to case, no `/` and no `*`, `?`, or `[`; needs `sync = true`; cannot combine with `kind`, `keep`, `set`, or `fill`, and refused for a source that is one file |
-| `fill` | Add missing selected values on every run; requires `keep` and `kind = "json"` or `"toml"`, and cannot have `set` |
+| `fill` | Add missing selected values on every run; requires `keep` and `kind = "json"`, `"jsonc"`, or `"toml"`, and cannot have `set` |
 
 Active rows cannot have equal or nested targets. A profile row does not replace an inherited
 row. Disable the pack's copy through its controlling input before adding your own for that

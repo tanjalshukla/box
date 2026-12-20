@@ -11121,7 +11121,7 @@ fn a_storage_files_edit_needs_its_kind_and_well_formed_rows() {
     for (row, expected) in [
         (
             "keep = [[\"model\"]]",
-            "`storage.files[0]` needs `kind`, \"json\" or \"toml\", for `keep` and `set`",
+            "`storage.files[0]` needs `kind`, \"json\", \"jsonc\", or \"toml\", for `keep` and `set`",
         ),
         (
             "kind = \"json\"\nfill = true",
@@ -11142,7 +11142,7 @@ fn a_storage_files_edit_needs_its_kind_and_well_formed_rows() {
         ),
         (
             "kind = \"yaml\"\nkeep = [[\"a\"]]",
-            "`storage.files[0] kind = \"yaml\"` is not \"json\" or \"toml\"",
+            "`storage.files[0] kind = \"yaml\"` is not \"json\", \"jsonc\", or \"toml\"",
         ),
         (
             "kind = \"json\"\nkeep = []",

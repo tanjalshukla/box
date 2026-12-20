@@ -1201,6 +1201,7 @@ mod tests {
         let mut file = fixture.row("s.json", "config/s.json", true);
         file.edit = Some(crate::storage_edit::Edit {
             kind: crate::mcp::Format::Json,
+            jsonc: false,
             keep: Some(vec![vec!["a".into()], vec!["b".into()]]),
             set: Vec::new(),
             fill: false,
@@ -1263,6 +1264,7 @@ mod tests {
             let mut file = fixture.row("s.json", "config/s.json", true);
             file.edit = Some(crate::storage_edit::Edit {
                 kind: crate::mcp::Format::Json,
+                jsonc: false,
                 keep: Some(vec![vec!["a".into()]]),
                 set: Vec::new(),
                 fill: false,
@@ -1298,6 +1300,7 @@ mod tests {
         let mut file = fixture.row("s.json", "config/s.json", true);
         file.edit = Some(crate::storage_edit::Edit {
             kind: crate::mcp::Format::Json,
+            jsonc: false,
             keep: Some(vec![vec!["a".into()]]),
             set: Vec::new(),
             fill: false,
@@ -1335,6 +1338,7 @@ mod tests {
             let mut file = fixture.row("s.json", "config/s.json", true);
             file.edit = Some(crate::storage_edit::Edit {
                 kind: crate::mcp::Format::Json,
+                jsonc: false,
                 keep: Some(keep.iter().map(|key| vec![key.to_string()]).collect()),
                 set: Vec::new(),
                 fill: false,

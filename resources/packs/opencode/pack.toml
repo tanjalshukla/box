@@ -1,4 +1,4 @@
-# Draft: OpenCode (https://opencode.ai) in a box. Tested with @opencode/cli 2.6.1 (Bun 1.4.4) from npm.
+# OpenCode (https://opencode.ai) in a box. Tested with @opencode/cli 2.5.1, 2.6.1, and 2.6.4 (Bun 1.4.4) from npm.
 [pack]
 name = "@box/opencode"
 version = 1
@@ -27,7 +27,7 @@ values = ["amazon-bedrock", "anthropic"]
 default = "amazon-bedrock"
 
 # OpenCode's global configuration folder: OPENCODE_CONFIG_DIR, else ~/.config/opencode
-# (util/src/global.ts). XDG_CONFIG_HOME also moves it, which this draft does not follow yet.
+# (util/src/global.ts). XDG_CONFIG_HOME also moves it, which the pack does not follow: set opencode.config.
 [inputs.opencode.config]
 description = "The host OpenCode configuration folder."
 from = "env:OPENCODE_CONFIG_DIR"
@@ -44,12 +44,10 @@ If it points where the agent can write, the agent's code runs with the server's 
 Remote servers' hosts become reachable.
 The agent's copy keeps no value your file writes in environment or headers; write a key as {env:NAME}."""
 
-# Off by default: box reads a kept file as strict JSON, and OpenCode's own files may hold comments,
-# which stop the run.
 [inputs.opencode.import-settings]
 description = "Bring your model, agents, commands, permission rules, and interface settings from your OpenCode configuration into the box."
 type = "bool"
-default = false
+default = true
 
 [inputs.opencode.import-skills]
 description = "Copy your OpenCode, Claude Code, and ~/.agents skills into the box."
@@ -419,15 +417,15 @@ when = { variable = "inputs.opencode.import-skills", equals = "true" }
 
 # Your model, agents, commands, and permission rules from opencode.json, in both of OpenCode's
 # spellings: no key that holds a command (formatter, lsp), a credential (provider), a package to
-# install (plugin), a host path (instructions), or a data flow (share). Each run adds a kept value
-# that the copy lacks and never changes one that is there, so the row can share its file with the
-# MCP import. Your opencode.jsonc is not read: a target takes one such row.
+# install (plugin), a host path (instructions), or a data flow (share). The MCP import shares this
+# file. Each run adds a kept value that the copy lacks and brings in one you changed; a choice that
+# only the box changed stays. Your opencode.jsonc is not read: a target takes one such row.
 [[storage.files]]
 source = "${{ inputs.opencode.config }}/opencode.json"
 target = "config/opencode/opencode.jsonc"
-kind = "json"
+kind = "jsonc"
 optional = true
-fill = true
+sync = true
 when = { variable = "inputs.opencode.import-settings", equals = "true" }
 keep = [
     ["model"],
@@ -444,13 +442,14 @@ keep = [
     ["watcher"],
 ]
 
-# Your look and keys from cli.json, the interface's own file: no plugin and no sound file.
+# Your look and keys from cli.json, the interface's own file: no plugin and no sound file. Each run
+# brings in a value you changed; a theme picked only in the box stays.
 [[storage.files]]
 source = "${{ inputs.opencode.config }}/cli.json"
 target = "config/opencode/cli.json"
-kind = "json"
+kind = "jsonc"
 optional = true
-fill = true
+sync = true
 when = { variable = "inputs.opencode.import-settings", equals = "true" }
 keep = [
     ["theme"],
