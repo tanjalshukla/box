@@ -3931,82 +3931,51 @@ fn check_mcp_rows(table: &toml::Table) -> Result<(), String> {
 }
 
 /// One `[[mcp-servers]]` row as written.
-struct McpRow<'a> {
-    file: String,
-    kind: mcp::Format,
-    reader: mcp::Reader,
-    keys: Vec<String>,
-    env_var_locations: BTreeMap<String, mcp::Role>,
-    env_var_syntax: Option<mcp::Syntax>,
-    target: Option<(String, Vec<String>)>,
+pub(crate) struct McpRow<'a> {
+    pub(crate) file: String,
+    pub(crate) kind: mcp::Format,
+    pub(crate) shape: mcp::Shape,
+    pub(crate) keys: Vec<String>,
+    pub(crate) env_var_locations: BTreeMap<String, mcp::Role>,
+    pub(crate) env_var_syntax: Option<mcp::Syntax>,
+    pub(crate) target: Option<(String, Vec<String>)>,
     when: Option<&'a toml::Value>,
 }
 
-/// The keys of a `[[mcp-servers]]` row that its `format` sets in place of the row.
-const FORMAT_SETS: &[&str] = &[
+/// The keys of a `[[mcp-servers]]` row.
+const MCP_ROW_KEYS: &[&str] = &[
+    "file",
     "kind",
     "key",
     "env-var-locations",
     "env-var-syntax",
     "command-prefix",
     "command-list",
+    "types",
+    "fields",
+    "schema",
+    "skip",
+    "copy",
+    "target",
     "target-key",
+    "when",
 ];
 
-/// One `[[mcp-servers]]` row: its `file`, its `format`, or its `kind`, `key` list,
-/// `env-var-locations`, `env-var-syntax`, and `command-list`, and its `target` and `when`.
-fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
+/// One `[[mcp-servers]]` row: its `file`, `kind`, `key` list, `env-var-locations`,
+/// `env-var-syntax`, the harness's shape, and its `target` and `when`.
+pub(crate) fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
     let row = row
         .as_table()
         .ok_or_else(|| format!("`{at}` is not a `[[mcp-servers]]` row"))?;
-    if let Some(key) = row.keys().find(|key| {
-        !matches!(
-            key.as_str(),
-            "file"
-                | "format"
-                | "kind"
-                | "key"
-                | "env-var-locations"
-                | "env-var-syntax"
-                | "command-prefix"
-                | "command-list"
-                | "when"
-                | "target"
-                | "target-key"
-        )
-    }) {
+    if let Some(key) = row.keys().find(|key| !MCP_ROW_KEYS.contains(&key.as_str())) {
         return Err(format!(
-            "`{at}` holds the unknown key `{key}`; a row holds `file`, `format`, `kind`, `key`, \
-             `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, `target`, \
-             `target-key`, and `when`"
+            "`{at}` holds the unknown key `{key}`; a row holds {}",
+            MCP_ROW_KEYS
+                .iter()
+                .map(|key| format!("`{key}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
-    }
-    if let Some(name) = string_field(row, "format", at)? {
-        let reader = mcp::Reader::named(&name).ok_or_else(|| {
-            format!(
-                "`{at} format = {name:?}` names no format; known: {}",
-                mcp::Reader::NAMES
-                    .iter()
-                    .map(|(name, _)| *name)
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
-        if let Some(key) = FORMAT_SETS.iter().find(|key| row.contains_key(**key)) {
-            return Err(format!(
-                "`{at}` sets `{key}`, which `format = {name:?}` sets itself; remove `{key}`"
-            ));
-        }
-        return Ok(McpRow {
-            file: string_field(row, "file", at)?.ok_or_else(|| format!("`{at}` needs `file`"))?,
-            kind: mcp::Format::Json,
-            reader,
-            keys: Vec::new(),
-            env_var_locations: reader.roles(),
-            env_var_syntax: reader.syntax(),
-            target: string_field(row, "target", at)?.map(|path| (path, reader.target_key())),
-            when: row.get("when"),
-        });
     }
     let forms = match row.get("env-var-syntax") {
         None => None,
@@ -4145,15 +4114,285 @@ fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
         target,
         file,
         kind,
-        reader: mcp::Reader::Generic(mcp::Shape {
-            jsonc,
-            command_list,
-        }),
+        shape: mcp_shape(row, at, jsonc, command_list, env_var_syntax.is_some())?,
         keys,
         env_var_locations,
         env_var_syntax,
         when: row.get("when"),
     })
+}
+
+/// What a `[[mcp-servers]]` row says of the harness's shape: `types`, `fields`, `schema`, `skip`,
+/// and `copy`, besides `kind = "jsonc"` and `command-list`.
+fn mcp_shape(
+    row: &toml::Table,
+    at: &str,
+    jsonc: bool,
+    command_list: bool,
+    has_syntax: bool,
+) -> Result<mcp::Shape, String> {
+    let table = |key: &str| -> Result<Option<&toml::Table>, String> {
+        match row.get(key) {
+            None => Ok(None),
+            Some(toml::Value::Table(table)) => Ok(Some(table)),
+            Some(_) => Err(format!("`{at} {key}` is not a table")),
+        }
+    };
+    let mut types = BTreeMap::new();
+    for (name, transport) in table("types")?.into_iter().flatten() {
+        match transport.as_str() {
+            Some(transport @ ("stdio" | "http")) => {
+                types.insert(name.clone(), transport.to_string());
+            }
+            _ => {
+                return Err(format!("`{at} types.{name}` is not \"stdio\" or \"http\""));
+            }
+        }
+    }
+    let mut fields = BTreeMap::new();
+    for (name, read) in table("fields")?.into_iter().flatten() {
+        let read = read
+            .as_str()
+            .ok_or_else(|| format!("`{at} fields.{name}` is not a string"))?;
+        let (negated, field) = match read.strip_prefix('!') {
+            Some(field) => (true, field),
+            None => (false, read),
+        };
+        if !mcp::KNOWN_FIELDS.contains(&field) || field == "type" {
+            return Err(format!(
+                "`{at} fields.{name} = {read:?}` names no field box reads; known: {}",
+                mcp::KNOWN_FIELDS[1..].join(", ")
+            ));
+        }
+        if negated && !matches!(field, "enabled" | "disabled") {
+            return Err(format!(
+                "`{at} fields.{name} = {read:?}`: only `enabled` and `disabled` take `!`"
+            ));
+        }
+        fields.insert(
+            name.clone(),
+            mcp::Rename {
+                field: field.to_string(),
+                negated,
+            },
+        );
+    }
+    let listed = |kind: &str, here: &str| -> Result<(), String> {
+        if types.contains_key(kind) {
+            Ok(())
+        } else {
+            Err(format!(
+                "`{here}` names the type {kind:?}, which `types` does not list"
+            ))
+        }
+    };
+    let mut schema = BTreeMap::new();
+    for (kind, kinds) in table("schema")?.into_iter().flatten() {
+        let here = format!("{at} schema.{kind}");
+        listed(kind, &here)?;
+        let kinds = kinds
+            .as_table()
+            .ok_or_else(|| format!("`{here}` is a table from a field to its values"))?;
+        let mut fields = BTreeMap::new();
+        for (field, values) in kinds {
+            fields.insert(
+                field.clone(),
+                value_kind(values, &format!("{here}.{field}"))?,
+            );
+        }
+        schema.insert(kind.clone(), fields);
+    }
+    let mut skips = Vec::new();
+    match row.get("skip") {
+        None => {}
+        Some(toml::Value::Array(rules)) => {
+            for (index, rule) in rules.iter().enumerate() {
+                let here = format!("{at} skip[{index}]");
+                let rule = rule
+                    .as_table()
+                    .ok_or_else(|| format!("`{here}` is not a table"))?;
+                let reason = string_field(rule, "reason", &here)?
+                    .filter(|reason| !reason.is_empty())
+                    .ok_or_else(|| format!("`{here}` needs a `reason`"))?;
+                let types_of = || -> Result<Vec<String>, String> {
+                    let Some(list) = rule.get("types") else {
+                        return Ok(Vec::new());
+                    };
+                    let list = list
+                        .as_array()
+                        .and_then(|list| {
+                            list.iter()
+                                .map(|kind| kind.as_str().map(str::to_string))
+                                .collect::<Option<Vec<_>>>()
+                        })
+                        .ok_or_else(|| format!("`{here} types` is a list of type names"))?;
+                    for kind in &list {
+                        listed(kind, &format!("{here} types"))?;
+                    }
+                    Ok(list)
+                };
+                let named: Vec<&str> = ["field", "text", "variables", "secret"]
+                    .into_iter()
+                    .filter(|key| rule.contains_key(*key))
+                    .collect();
+                if let Some(key) = rule.keys().find(|key| {
+                    !matches!(
+                        key.as_str(),
+                        "field" | "text" | "variables" | "secret" | "types" | "reason"
+                    )
+                }) {
+                    return Err(format!("`{here}` holds the unknown key `{key}`"));
+                }
+                let skip = match named.as_slice() {
+                    ["field"] => mcp::Skip::Field {
+                        field: string_field(rule, "field", &here)?.unwrap_or_default(),
+                        types: types_of()?,
+                        reason,
+                    },
+                    ["text"] => mcp::Skip::Text {
+                        text: string_field(rule, "text", &here)?
+                            .filter(|text| !text.is_empty())
+                            .ok_or_else(|| format!("`{here} text` is empty"))?,
+                        reason,
+                    },
+                    ["variables"] => {
+                        if string_field(rule, "variables", &here)?.as_deref() != Some("strict") {
+                            return Err(format!("`{here} variables` is \"strict\""));
+                        }
+                        if !has_syntax {
+                            return Err(format!("`{here}` needs the row's `env-var-syntax`"));
+                        }
+                        mcp::Skip::Strict { reason }
+                    }
+                    ["secret"] => {
+                        let keys = rule
+                            .get("secret")
+                            .and_then(toml::Value::as_array)
+                            .and_then(|keys| {
+                                keys.iter()
+                                    .map(|key| {
+                                        key.as_array()?
+                                            .iter()
+                                            .map(|part| part.as_str().map(str::to_string))
+                                            .collect::<Option<Vec<_>>>()
+                                            .filter(|key| !key.is_empty())
+                                    })
+                                    .collect::<Option<Vec<_>>>()
+                            })
+                            .filter(|keys| !keys.is_empty())
+                            .ok_or_else(|| {
+                                format!(
+                                    "`{here} secret` is a list of key lists, such as \
+                                     [[\"oauth\", \"client_secret\"]]"
+                                )
+                            })?;
+                        if !has_syntax {
+                            return Err(format!("`{here}` needs the row's `env-var-syntax`"));
+                        }
+                        mcp::Skip::Secret {
+                            keys,
+                            types: types_of()?,
+                            reason,
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "`{here}` names one of `field`, `text`, `variables`, and `secret`"
+                        ));
+                    }
+                };
+                skips.push(skip);
+            }
+        }
+        Some(_) => return Err(format!("`{at} skip` is a list of rules")),
+    }
+    let references_only = match string_field(row, "copy", at)?.as_deref() {
+        None => false,
+        Some("references") if has_syntax => true,
+        Some("references") => {
+            return Err(format!("`{at} copy` needs the row's `env-var-syntax`"));
+        }
+        Some(other) => return Err(format!("`{at} copy = {other:?}` is not \"references\"")),
+    };
+    Ok(mcp::Shape {
+        jsonc,
+        command_list,
+        types,
+        fields,
+        schema,
+        skips,
+        references_only,
+    })
+}
+
+/// The values that a `schema` field takes: a name, a list of texts, or a table of fields.
+fn value_kind(value: &toml::Value, at: &str) -> Result<mcp::Kind, String> {
+    match value {
+        toml::Value::String(name) => match name.as_str() {
+            "text" => Ok(mcp::Kind::Text),
+            "words" => Ok(mcp::Kind::Words),
+            "texts" => Ok(mcp::Kind::Texts),
+            "switch" => Ok(mcp::Kind::Switch),
+            "count" => Ok(mcp::Kind::Count),
+            "counts" => Ok(mcp::Kind::Counts),
+            "port" => Ok(mcp::Kind::Port),
+            _ => Err(format!(
+                "`{at} = {name:?}` names no values; known: text, words, texts, switch, count, \
+                 counts, port, a list of texts, or a table"
+            )),
+        },
+        toml::Value::Array(texts) => texts
+            .iter()
+            .map(|text| text.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
+            .filter(|texts| !texts.is_empty())
+            .map(mcp::Kind::OneOf)
+            .ok_or_else(|| format!("`{at}` is a list of one or more texts")),
+        toml::Value::Table(table) => {
+            if let Some(key) = table
+                .keys()
+                .find(|key| !matches!(key.as_str(), "or-false" | "keys" | "aliases"))
+            {
+                return Err(format!("`{at}` holds the unknown key `{key}`"));
+            }
+            let or_false = match table.get("or-false") {
+                None => false,
+                Some(toml::Value::Boolean(value)) => *value,
+                Some(_) => return Err(format!("`{at} or-false` is not true or false")),
+            };
+            let mut keys = BTreeMap::new();
+            if let Some(fields) = table.get("keys") {
+                for (key, values) in fields
+                    .as_table()
+                    .ok_or_else(|| format!("`{at} keys` is a table"))?
+                {
+                    keys.insert(
+                        key.clone(),
+                        value_kind(values, &format!("{at}.keys.{key}"))?,
+                    );
+                }
+            }
+            let mut aliases = BTreeMap::new();
+            if let Some(fields) = table.get("aliases") {
+                for (alias, key) in fields
+                    .as_table()
+                    .ok_or_else(|| format!("`{at} aliases` is a table"))?
+                {
+                    let key = key
+                        .as_str()
+                        .filter(|key| keys.contains_key(*key))
+                        .ok_or_else(|| format!("`{at} aliases.{alias}` names no key of `keys`"))?;
+                    aliases.insert(alias.clone(), key.to_string());
+                }
+            }
+            Ok(mcp::Kind::Table(Box::new(mcp::TableKind {
+                or_false,
+                keys,
+                aliases,
+            })))
+        }
+        _ => Err(format!("`{at}` is a name, a list of texts, or a table")),
+    }
 }
 
 /// An absolute path without parent traversal, or a path relative to the host home.
@@ -6078,10 +6317,9 @@ impl<S: Sources> Resolver<'_, S> {
                     .iter()
                     .filter_map(|source| source.target.as_ref())
                     .any(|other| {
-                        let beside = other.path == target.path
-                            && other.kind == target.kind
-                            && !other.key.starts_with(&target.key)
-                            && !target.key.starts_with(&other.key);
+                        // One section may hold another's, such as OpenCode's `mcp` and its
+                        // `servers`; each compares only its own servers.
+                        let beside = other.path == target.path && other.kind == target.kind;
                         other != target
                             && !beside
                             && (other.path.starts_with(&target.path)
@@ -6089,7 +6327,7 @@ impl<S: Sources> Resolver<'_, S> {
                     })
             {
                 return Err(format!(
-                    "`{at} target` overlaps another MCP target with a different format or key"
+                    "`{at} target` overlaps another MCP target with a different kind or path"
                 ));
             }
             if !active {
@@ -6098,7 +6336,7 @@ impl<S: Sources> Resolver<'_, S> {
                     active,
                     file: PathBuf::new(),
                     kind: written.kind,
-                    reader: written.reader,
+                    shape: written.shape.clone(),
                     key: Vec::new(),
                     env_var_locations: written.env_var_locations,
                     env_var_syntax: written.env_var_syntax,
@@ -6123,7 +6361,7 @@ impl<S: Sources> Resolver<'_, S> {
                 active,
                 file,
                 kind: written.kind,
-                reader: written.reader,
+                shape: written.shape,
                 key: keys,
                 env_var_locations: written.env_var_locations,
                 env_var_syntax: written.env_var_syntax,

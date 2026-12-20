@@ -1389,6 +1389,10 @@ impl Launcher {
                     }
                 }
             }
+            // One file can hold the sections of several imports, as OpenCode's `mcp` holds
+            // `mcp.servers`, so each line is said once.
+            let mut said = std::collections::BTreeSet::new();
+            mcp_imports.retain(|line| said.insert(line.clone()));
             if let Some(observations) = observations {
                 observations.mcp(&self.host.box_home, &resolved.servers.targets);
             }

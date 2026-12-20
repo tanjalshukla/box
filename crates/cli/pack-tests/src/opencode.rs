@@ -154,6 +154,37 @@ fn an_opencode_run_copies_the_hosts_instructions_skills_and_kept_settings_and_no
 }
 
 #[test]
+fn an_opencode_run_copies_both_server_tables_of_a_file_and_says_so_once() {
+    let host = opencode_host();
+    created(&host, &[("opencode.import-mcp", "true")]);
+    write(
+        &host.home().join(".config/opencode/opencode.json"),
+        r#"{"mcp": {"legacy": {"type": "remote", "url": "https://legacy.example.com/mcp"},
+            "servers": {"current": {"type": "remote", "url": "https://current.example.com/mcp"}}}}"#,
+    );
+    let launch = host
+        .launcher()
+        .prepare("opencode", &host.project(), None)
+        .expect("a launch");
+    let copy = storage_root(&host.home().join(".strands/box"), "opencode")
+        .join("agent/config/opencode/opencode.jsonc");
+    assert_eq!(
+        launch.mcp_imports().len(),
+        1,
+        "one line for one file: {:?}",
+        launch.mcp_imports()
+    );
+    assert!(launch.mcp_imports()[0].starts_with("Imported MCP settings into "));
+    assert_eq!(
+        json(&copy)["mcp"],
+        serde_json::json!({
+            "legacy": {"type": "remote", "url": "https://legacy.example.com/mcp"},
+            "servers": {"current": {"type": "remote", "url": "https://current.example.com/mcp"}},
+        })
+    );
+}
+
+#[test]
 fn an_opencode_box_gets_only_the_listed_host_variables_that_the_shell_sets() {
     const LISTED: [&str; 6] = [
         "OPENCODE_DISABLE_CLAUDE_CODE",

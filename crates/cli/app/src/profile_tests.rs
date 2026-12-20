@@ -12693,7 +12693,7 @@ fn a_skipped_environment_import_still_validates_its_source_and_target() {
 }
 
 #[test]
-fn mcp_import_targets_require_a_storage_file_and_one_format_and_key() {
+fn mcp_import_targets_require_a_storage_file_and_one_kind() {
     let scene = Scene::new();
     let profile_text = "packs = [\"@box/import\"]\n[agent]\ncommand = [\"/bin/x\"]";
     let row = |target: &str, key: &str| {
@@ -12727,35 +12727,20 @@ fn mcp_import_targets_require_a_storage_file_and_one_format_and_key() {
     scene
         .resolve(&profile(profile_text))
         .expect("two sections of one file, neither inside the other");
-    scene.share(
-        "import",
-        &format!(
-            "[storage]\ndirectories = [\"config\"]\n{}{}",
-            row("config/agent.json", "one"),
-            row("config/agent.json", "one")
-                .replace("target-key = \"one\"", "target-key = [\"one\", \"inner\"]")
-        ),
-    );
-    assert!(
+    let inner = row("config/agent.json", "one")
+        .replace("target-key = \"one\"", "target-key = [\"one\", \"inner\"]");
+    for rows in [
+        [row("config/agent.json", "one"), inner.clone()],
+        [inner.clone(), row("config/agent.json", "one")],
+    ] {
+        scene.share(
+            "import",
+            &format!("[storage]\ndirectories = [\"config\"]\n{}", rows.concat()),
+        );
         scene
-            .resolve_refusal(profile_text)
-            .contains("overlaps another MCP target")
-    );
-    scene.share(
-        "import",
-        &format!(
-            "[storage]\ndirectories = [\"config\"]\n{}{}",
-            row("config/agent.json", "one")
-                .replace("target-key = \"one\"", "target-key = [\"one\", \"inner\"]"),
-            row("config/agent.json", "one"),
-        ),
-    );
-    assert!(
-        scene
-            .resolve_refusal(profile_text)
-            .contains("overlaps another MCP target"),
-        "the inner row first"
-    );
+            .resolve(&profile(profile_text))
+            .expect("one section of a file inside another, as OpenCode's mcp holds mcp.servers");
+    }
     scene.share(
         "import",
         &format!(
@@ -12868,27 +12853,46 @@ fn an_mcp_servers_row_is_checked_where_it_is_written() {
     for (row, expected) in [
         (
             "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nshape = \"json\"",
-            "`mcp-servers[0]` holds the unknown key `shape`; a row holds `file`, `format`, `kind`, \
-             `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, \
-             `target`, `target-key`, and `when`",
+            "`mcp-servers[0]` holds the unknown key `shape`; a row holds `file`, `kind`, `key`, \
+             `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, `types`, \
+             `fields`, `schema`, `skip`, `copy`, `target`, `target-key`, `when`",
         ),
         (
-            "file = \"/a.json\"\nformat = \"json\"",
-            "`mcp-servers[0] format = \"json\"` names no format; known: opencode",
+            "file = \"/a.json\"\nformat = \"opencode\"",
+            "`mcp-servers[0]` holds the unknown key `format`",
         ),
         (
-            "file = \"/a.json\"\nformat = 1",
-            "`mcp-servers[0] format` is not a string",
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\ntypes = { local = \"pipe\" }",
+            "`mcp-servers[0] types.local` is not \"stdio\" or \"http\"",
         ),
         (
-            "file = \"/a.json\"\nformat = \"opencode\"\nkind = \"json\"",
-            "`mcp-servers[0]` sets `kind`, which `format = \"opencode\"` sets itself; remove `kind`",
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nfields = { environment = \"vars\" }",
+            "`mcp-servers[0] fields.environment = \"vars\"` names no field box reads",
         ),
         (
-            "file = \"/a.json\"\nformat = \"opencode\"\ntarget = \"config/a.json\"\ntarget-key = \"mcp\"",
-            "`mcp-servers[0]` sets `target-key`, which `format = \"opencode\"` sets itself",
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nfields = { on = \"!env\" }",
+            "`mcp-servers[0] fields.on = \"!env\"`: only `enabled` and `disabled` take `!`",
         ),
-        ("format = \"opencode\"", "`mcp-servers[0]` needs `file`"),
+        (
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nschema.local = { command = \"words\" }",
+            "`mcp-servers[0] schema.local` names the type \"local\", which `types` does not list",
+        ),
+        (
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\ntypes = { local = \"stdio\" }\nschema.local = { command = \"list\" }",
+            "`mcp-servers[0] schema.local.command = \"list\"` names no values",
+        ),
+        (
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nskip = [{ text = \"{file:\" }]",
+            "`mcp-servers[0] skip[0]` needs a `reason`",
+        ),
+        (
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nskip = [{ variables = \"strict\", reason = \"r\" }]",
+            "`mcp-servers[0] skip[0]` needs the row's `env-var-syntax`",
+        ),
+        (
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\ncopy = \"references\"",
+            "`mcp-servers[0] copy` needs the row's `env-var-syntax`",
+        ),
         (
             "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nenv-var-locations = { headers = \"header-references\" }",
             "`mcp-servers[0] env-var-locations.headers` is `header-references`, which needs the row's \
@@ -12976,10 +12980,6 @@ fn an_mcp_servers_row_is_checked_where_it_is_written() {
         (
             "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\ncommand-list = \"yes\"",
             "`mcp-servers[0] command-list` is not true or false",
-        ),
-        (
-            "file = \"/a.json\"\nformat = \"opencode\"\ncommand-list = true",
-            "`mcp-servers[0]` sets `command-list`, which `format = \"opencode\"` sets itself",
         ),
         (
             "file = \"/a.json\"\nkind = 1\nkey = [\"s\"]",

@@ -1041,7 +1041,7 @@ A `keep` path selects one value at each named nesting level. Unlisted keys stay 
 runs at the initial copy; TOML comments are lost. Add `sync = true` when selected values must
 follow the host on every run, also in a file the agent writes itself. Use `fill = true` when
 missing selected values should enter an existing file and never change after. A fill or a sync row
-with `keep` may share an MCP import target only with the same format and when its `keep` paths do
+with `keep` may share an MCP import target only with the same `kind` and when its `keep` paths do
 not overlap that import's `target-key`.
 
 For a setting that must be restored each run, add `set` under its copy row:
@@ -1134,14 +1134,18 @@ Change these only when the host's MCP configuration format or saved destination 
 
 | `[[mcp-servers]]` key | Meaning |
 | --- | --- |
-| `file`, `kind`, `key` | Host path, `json`, `jsonc` (comments and trailing commas allowed), or `toml` format (required without `format`), and nested key path to the server table. `file` and `key` may contain placeholders. |
-| `format` | A harness format that replaces `kind`, `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, and `target-key`. `opencode` reads `opencode.json` or `opencode.jsonc` in both OpenCode shapes and writes `mcp.servers` in `target`; the agent's copy keeps no value the file writes in `environment`, `headers`, or the OAuth client secret. |
+| `file`, `kind`, `key` | Host path, `json`, `jsonc` (comments and trailing commas allowed), or `toml` format, and nested key path to the server table. `file` and `key` may contain placeholders. |
 | `when` | Disable discovery for this row when false; leave any saved configuration unchanged |
-| `target`, `target-key` | Optional storage file and its destination key, required without `format`. The key may be a string or nested key list with placeholders. With no target, servers are declared but no agent configuration is written. |
+| `target`, `target-key` | Optional storage file and its destination key. The key may be a string or nested key list with placeholders. With no target, servers are declared but no agent configuration is written. |
 | `env-var-locations` | Map agent setting names to one of the roles below |
 | `env-var-syntax` | Variable syntax containing `NAME`, such as `${NAME}`, or a list of forms, such as `["${NAME}", "$NAME"]`; required by reference roles. A form with no closing text, such as `$NAME`, takes no `:-default`, and a server that writes `$$`, or `$` before the `command-prefix`, is skipped. It also enables references in URL query values. |
 | `command-prefix` | Text that starts a value the agent runs as a command, such as `!`; a server with one is skipped. Needs `env-var-syntax`. |
 | `command-list` | `true` when a server's `command` is one list of the program and its arguments, with no `args`; the agent's copy keeps that form, and a server whose `command` is not such a list is skipped. |
+| `types` | The agent's `type` values, each naming `stdio` or `http`; with it, other entries are no servers. |
+| `fields` | Agent setting names that box reads under its own names, such as `{ environment = "env" }`; `"!disabled"` reads a switch as its opposite. |
+| `schema` | Per type, the settings the agent takes and their values (`text`, `words`, `texts`, `switch`, `count`, `counts`, `port`, a list of texts, or a table); an entry with another value is no server and replaces none. |
+| `skip` | Rules for values box reads otherwise, each with a `reason`: `field`, `text`, `variables = "strict"`, or `secret` key lists; a matching server is skipped. |
+| `copy` | `"references"`: the agent's copy keeps `env`, header, and secret values only as variable references. |
 
 | Variable role | Setting contents |
 | --- | --- |
@@ -1189,8 +1193,10 @@ server entry unusable until the saved configuration is refreshed.
 An import writes only when its destination key is absent. An existing empty top-level section
 still blocks import; an empty nested section is filled. No host entries means no write.
 Invalid JSON or TOML fails without changing the file. Symlinks, hard links, or non-file targets
-are left unchanged; symlink parents are refused. Rows sharing a target must use the same format.
-They can name the same section or separate sections, but one section cannot be inside the other.
+are left unchanged; symlink parents are refused. Rows sharing a target must use the same `kind`.
+They can name the same section, separate sections, or one section inside another, as
+`@box/opencode` writes `mcp` and `mcp.servers`. Each import compares only its own servers, and a
+server named for the inner section is skipped while that section holds servers.
 A normal storage copy cannot overlap that target; only a non-overlapping `fill` row or `sync` row
 with `keep` may share it.
 

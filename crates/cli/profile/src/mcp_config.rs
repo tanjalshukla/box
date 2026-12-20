@@ -26,6 +26,8 @@ pub struct Target {
 pub struct Config {
     pub target: Target,
     pub(crate) servers: Map<String, Value>,
+    /// The keys in the section that hold the sections of other imports into the same file.
+    pub(crate) inner: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,7 +179,7 @@ impl Config {
             }
         }
         for name in saved.keys() {
-            if !self.servers.contains_key(name) {
+            if !self.servers.contains_key(name) && !self.inner.contains(name) {
                 extra.push(name.clone());
             }
         }
@@ -407,6 +409,45 @@ mod tests {
                 "docs": {"url": "https://docs.example.com"}
             }))
             .unwrap(),
+            inner: Vec::new(),
+        }
+    }
+
+    /// **A section that holds another import's section compares only its own servers**, so
+    /// OpenCode's `mcp` and its `servers` each stay kept on the next run.
+    #[test]
+    fn a_section_that_holds_another_imports_section_is_kept_on_the_next_run() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("storage")).unwrap();
+        let mut outer = config(root.path(), Format::Json);
+        outer.target.key = vec!["mcp".into()];
+        outer.inner = vec!["servers".into()];
+        let mut inner = config(root.path(), Format::Json);
+        inner.target.key = vec!["mcp".into(), "servers".into()];
+        inner.servers = serde_json::from_value(serde_json::json!({
+            "current": {"url": "https://current.example.com"}
+        }))
+        .unwrap();
+        for config in [&outer, &inner] {
+            assert_eq!(
+                config.copy_if_absent(root.path(), root.path()).unwrap(),
+                Import::Imported
+            );
+        }
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&outer.target.path).unwrap()).unwrap();
+        assert_eq!(
+            written,
+            serde_json::json!({"mcp": {
+                "docs": {"url": "https://docs.example.com"},
+                "servers": {"current": {"url": "https://current.example.com"}},
+            }})
+        );
+        for config in [&outer, &inner] {
+            assert_eq!(
+                config.copy_if_absent(root.path(), root.path()).unwrap(),
+                Import::Kept
+            );
         }
     }
 

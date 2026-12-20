@@ -296,15 +296,19 @@ when = { variable = "inputs.claude.import-mcp", equals = "true" }   # only when 
 | Key | What it does |
 | --- | --- |
 | `file` | Required. The file that holds the servers. It is a [path](profiles-reference.md#paths), and its name does not matter. |
-| `format` | A harness whose own format `box` reads, in place of `kind`, `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, and `target-key`. `"opencode"` reads `opencode.json` and `opencode.jsonc`, comments and trailing commas included, in both of OpenCode's shapes, `mcp.<name>` and `mcp.servers.<name>`, as OpenCode 2.6 reads them, and writes the servers into `target` under `mcp` > `servers`. Its variables are `{env:NAME}`. |
-| `kind` | Required without `format`. `"json"`, `"jsonc"`, or `"toml"`. `"jsonc"` is JSON that can hold comments and trailing commas, such as OpenCode's `opencode.jsonc`. |
-| `key` | Required without `format`. The keys that lead to the table of servers, one for each level, such as `["mcp_servers"]`. A key can hold a placeholder. |
+| `kind` | Required. `"json"`, `"jsonc"`, or `"toml"`. `"jsonc"` is JSON that can hold comments and trailing commas, such as OpenCode's `opencode.jsonc`. |
+| `key` | Required. The keys that lead to the table of servers, one for each level, such as `["mcp_servers"]`. A key can hold a placeholder. |
 | `env-var-locations` | Which server settings hold a variable, and how: each setting gets one of the roles below. `references` goes only on `command`, `args`, or `env`. |
 | `env-var-syntax` | How the agent writes a variable, with `NAME` where the name goes, such as `"${NAME}"`, or a list of forms, such as `["${NAME}", "$NAME"]`. A form like `$NAME`, with nothing after the name, takes no `:-default`. Required by `header-references` and `references`. With it, `box` also reads a key in the URL's query, such as `?api_key=${NAME}`. |
 | `command-prefix` | The text that starts a setting the agent runs as a command, such as `"!"`. `box` declares no server with such a setting. Needs `env-var-syntax`. |
 | `command-list` | `true` when a server's `command` holds its program and then its arguments in one list, such as `["npx", "-y", "server"]`, and the agent reads no `args`. `box` writes the agent's copy the same way, and declares no server whose `command` is not such a list. |
+| `types` | The agent's `type` values, each with the kind of server it names, `"stdio"` or `"http"`, such as `{ local = "stdio", remote = "http" }`. With it, an entry is a server only when its `type` is one of them and it has its `command` or `url`, and `box` lists no other entry. |
+| `fields` | Each setting that the agent names differently from the ones `box` reads, with the name `box` reads it as, such as `{ environment = "env" }`. `"!disabled"` reads a `true` or `false` setting, such as `enabled`, as its opposite. The agent's copy keeps the agent's names. |
+| `schema` | For each type in `types`, the settings the agent takes and their values, such as `schema.local = { command = "words", cwd = "text" }`. An entry with another kind of value in one of them is no server to the agent, so `box` lists it nowhere and it replaces no server of its name. A value is `"text"`, `"words"` (a list of text), `"texts"` (a table of text), `"switch"`, `"count"` (a whole number above 0), `"counts"` (a count or a table of counts), `"port"`, a list of allowed texts, or `{ or-false = true, keys = { ... }, aliases = { ... } }` for a table, where an alias is another spelling of a key that the agent reads when the key is absent. |
+| `skip` | Values that the agent reads in a way `box` does not, each with the `reason` that the report gives: `{ field = "cwd", types = [...] }`, a server that sets a setting; `{ text = "{file:" }`, a value that holds the text; `{ variables = "strict" }`, a variable in `env-var-syntax` around text that is not one name, such as a `:-default`; `{ secret = [[...], ...] }`, a value written at the first of these keys, such as `[["oauth", "client_secret"]]`. `box` declares no server that one rule matches. |
+| `copy` | `"references"`: the agent's copy keeps a value in `env`, a `header-references` header, or a `skip` secret only when it holds nothing but variables in `env-var-syntax`, or, in a header, plain text and then one variable, such as `Bearer {env:NAME}`. A declared server gets its `env` in its own sandbox, and the report names each header that its copy leaves out. Needs `env-var-syntax`. |
 | `target` | A file below a storage directory, such as `config/.claude.json`. Without it, the row declares servers but writes nothing into the agent's settings. |
-| `target-key` | Required with `target`, without `format`. The key in `target` that holds the servers: a top-level key, such as `mcpServers`, or a list of keys, one for each level, such as `["projects", "${{ workspace }}", "mcpServers"]`. |
+| `target-key` | Required with `target`. The key in `target` that holds the servers: a top-level key, such as `mcpServers`, or a list of keys, one for each level, such as `["projects", "${{ workspace }}", "mcpServers"]`. |
 | `when` | Read the file only when the condition holds, as in [`when`](profiles-reference.md#when). When it does not hold, the row adds nothing and leaves the stored file alone. |
 
 | Role | The setting holds | Example |
@@ -317,17 +321,14 @@ when = { variable = "inputs.claude.import-mcp", equals = "true" }   # only when 
 
 The first three roles are for a server at a URL, and the last two for a server on your machine.
 
-- With `format = "opencode"`, the agent's copy of a server holds no value that your file writes in
-  `environment` or `headers`, or as the OAuth client secret. A value stays only when it holds
-  nothing but `{env:NAME}` variables, or, in a header, plain text and then one `{env:NAME}`, such
-  as `Bearer {env:NAME}`. A declared server gets its `environment` in its own sandbox, and the
-  report names each header that its copy leaves out.
 - `box` writes into `target` only while `target-key` is missing there, or is empty below the top
   level. After that it leaves the section alone, so a later change reaches the agent only after the
   [refresh steps](troubleshooting.md#box-lists-an-mcp-server-but-my-agent-doesnt-show-it).
 - A `target` cannot overlap a `[[storage.files]]` target, except a `fill` row or a `sync` row
-  with `keep`. Rows that share a
-  target use the same `kind`, and one row's section is not inside another's.
+  with `keep`. Rows that share a target use the same `kind`. One row's section can hold
+  another's, as `@box/opencode` writes OpenCode's `mcp` and its `mcp.servers`; each compares
+  only its own servers. A server named for the held section, such as `servers`, is skipped while
+  that section holds servers.
 - `box` reads no file in your project, in `~/.strands/box`, in a folder the agent can write, or in a
   folder that a [plugin](plugins.md) keeps on your machine. A file or a key your machine does not
   have reads as no servers.
@@ -465,7 +466,7 @@ must follow your file, use `sync = true` beside `keep` instead, as `@box/codex` 
 Codex's `config.toml`.
 
 A row with `fill` needs `keep` and `kind`, and has no `set` rows. It can share its target with an
-`[[mcp-servers]]` row of the same format, as long as its `keep` paths do not overlap that row's
+`[[mcp-servers]]` row of the same `kind`, as long as its `keep` paths do not overlap that row's
 `target-key`, and so can a `sync` row with `keep`. `box profile show` prints a `fills` line with the names it would add. When the copy is
 a link, a hard link, or not a file, `box run` leaves it alone and prints a `did not copy` line.
 

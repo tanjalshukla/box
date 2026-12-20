@@ -1307,7 +1307,7 @@ creates that file on its first run, so a copy made once never brings the host va
   MCP import leaves it, and `box run` reports it. A `set` rewrite stops the run there instead.
 - A host file or a copy that does not parse as its `kind` stops the run.
 - A row with `fill`, or a `sync` row with `keep`, can share its target with an
-  `[[mcp-servers]]` `target` of the same format when no `keep` path equals, contains, or lies
+  `[[mcp-servers]]` `target` of the same `kind` when no `keep` path equals, contains, or lies
   below that row's `target-key`. Copies run before the MCP import, and each writes only its own
   paths.
 
@@ -1500,18 +1500,17 @@ them when it merges the file:
   `NAME:-default` reference uses its literal fallback only when `NAME` is unset. A
   `variable-names` entry with a `source` other than `null` or `"local"`, or an unknown field, is
   refused, and an unset name is omitted before the value checks.
-- Without `format`, `mcp::Shape` holds what the row says of the harness's shape: `kind = "jsonc"`
-  parses with `jsonc::to_json`, and `command-list` splits a server's `command` list into the
-  `command` and `args` that the generic checks read and joins them again in the agent's copy.
-- `format` names a harness whose own format `mcp::Reader` reads, so the row writes no `kind`, `key`,
-  `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, or `target-key`; one of them, or an
-  unknown format, stops the load. `opencode` parses JSONC with `jsonc::to_json`, reads both of
-  OpenCode's shapes as `ConfigNormalize.normalizeMcp` merges them (`mcp_opencode::servers`), gives
-  the generic checks the fields they read, and writes the agent's copy in the current shape without
-  a value that the file writes in `environment`, `headers`, or the OAuth client secret.
-- Rows that share a `target` need the same `kind`, and keys where neither is inside the other. A
-  section below the top level that is empty counts as absent, because an agent can write an empty
-  one itself, such as Claude Code's default project entry.
+- `mcp::Shape` holds what the row says of the harness's shape. `kind = "jsonc"` parses with
+  `jsonc::to_json`; `command-list` splits a `command` list into `command` and `args`; `types`,
+  `fields`, and `schema` decide which entries are servers and rename their fields before the
+  generic checks; `skip` declares no server whose values the harness reads in a way box does not;
+  `copy = "references"` keeps only references in the agent's copy. The copy keeps the harness's own
+  entry and names, with box's edits.
+- Rows that share a `target` need the same `kind`. One row's section may hold another's, as
+  OpenCode's `mcp` holds `mcp.servers`: each compares only its own servers (`Config::inner`), and a
+  server named for the held section is skipped while that section holds servers, because one file
+  cannot hold both. A section below the top level that is empty counts as absent, because an agent
+  can write an empty one itself, such as Claude Code's default project entry.
 
 The shipped agent packs map their fields as `@box/claude` does above (`headers` to
 `header-references`, and `command`, `args`, and `env` to `references`). `@box/codex` maps

@@ -189,16 +189,99 @@ exec = [
 # order it reads them, so a server in opencode.jsonc replaces one of its name in opencode.json.
 # box declares each one the box can run, and lists each one it skips. A project's opencode.json
 # stays out: it lies in the workspace, where the box can write.
+# OpenCode 2.6 keeps two tables in each file (core/src/config/normalize.ts normalizeMcp): its
+# guide's `mcp.<name>`, turned off with `enabled = false`, and the `mcp.servers.<name>` that
+# `opencode mcp add` writes, turned off with `disabled = true`, which replaces a server of its name
+# in `mcp`. Each row reads one table and copies it to the same table in the agent's copy. The
+# schema is the one OpenCode decodes each table with (normalize.ts, v1/config/mcp.ts): an entry with
+# a value of another type is no server to OpenCode, so box reads none in it. The copy keeps a value of `environment`, a header,
+# and the OAuth client secret only as {env:NAME}; a declared server gets its values in its sandbox.
 [[mcp-servers]]
-format = "opencode"
 file = "${{ inputs.opencode.config }}/opencode.json"
+kind = "jsonc"
+key = ["mcp"]
 target = "config/opencode/opencode.jsonc"
+target-key = ["mcp"]
+types = { local = "stdio", remote = "http" }
+command-list = true
+fields = { environment = "env", enabled = "!disabled" }
+env-var-syntax = "{env:NAME}"
+env-var-locations = { command = "references", args = "references", env = "references", headers = "header-references" }
+copy = "references"
+schema.local = { command = "words", cwd = "text", environment = "texts", enabled = "switch", codemode = "switch", timeout = "count" }
+schema.remote = { url = "text", headers = "texts", oauth = { or-false = true, keys = { clientId = "text", clientSecret = "text", scope = "text", callbackPort = "port", redirectUri = "text" }, aliases = { client_id = "clientId", client_secret = "clientSecret", callback_port = "callbackPort", redirect_uri = "redirectUri" } }, enabled = "switch", codemode = "switch", timeout = "count" }
+skip = [
+    { field = "cwd", types = ["local"], reason = "sets cwd, and box starts each server in the workspace" },
+    { text = "{file:", reason = "reads a file with {file:...}, which box does not fill in" },
+    { variables = "strict", reason = "writes {env:...} around text that is not one variable name, which box does not read as OpenCode does" },
+    { secret = [["oauth", "clientSecret"], ["oauth", "client_secret"]], types = ["remote"], reason = "its oauth holds a client secret, which box keeps out of the agent's copy" },
+]
 when = { variable = "inputs.opencode.import-mcp", equals = "true" }
 
 [[mcp-servers]]
-format = "opencode"
-file = "${{ inputs.opencode.config }}/opencode.jsonc"
+file = "${{ inputs.opencode.config }}/opencode.json"
+kind = "jsonc"
+key = ["mcp", "servers"]
 target = "config/opencode/opencode.jsonc"
+target-key = ["mcp", "servers"]
+types = { local = "stdio", remote = "http" }
+command-list = true
+fields = { environment = "env" }
+env-var-syntax = "{env:NAME}"
+env-var-locations = { command = "references", args = "references", env = "references", headers = "header-references" }
+copy = "references"
+schema.local = { command = "words", cwd = "text", environment = "texts", disabled = "switch", codemode = "switch", timeout = "counts", protocol = ["legacy", "auto", "2026-07-28"], pool = "switch" }
+schema.remote = { url = "text", headers = "texts", oauth = { or-false = true, keys = { client_id = "text", client_secret = "text", scope = "text", callback_port = "port", redirect_uri = "text", auth_server_metadata_url = "text" } }, disabled = "switch", codemode = "switch", timeout = "counts", identity = "text", protocol = ["legacy", "auto", "2026-07-28"], pool = "switch" }
+skip = [
+    { field = "cwd", types = ["local"], reason = "sets cwd, and box starts each server in the workspace" },
+    { text = "{file:", reason = "reads a file with {file:...}, which box does not fill in" },
+    { variables = "strict", reason = "writes {env:...} around text that is not one variable name, which box does not read as OpenCode does" },
+    { secret = [["oauth", "client_secret"]], types = ["remote"], reason = "its oauth holds a client secret, which box keeps out of the agent's copy" },
+]
+when = { variable = "inputs.opencode.import-mcp", equals = "true" }
+
+[[mcp-servers]]
+file = "${{ inputs.opencode.config }}/opencode.jsonc"
+kind = "jsonc"
+key = ["mcp"]
+target = "config/opencode/opencode.jsonc"
+target-key = ["mcp"]
+types = { local = "stdio", remote = "http" }
+command-list = true
+fields = { environment = "env", enabled = "!disabled" }
+env-var-syntax = "{env:NAME}"
+env-var-locations = { command = "references", args = "references", env = "references", headers = "header-references" }
+copy = "references"
+schema.local = { command = "words", cwd = "text", environment = "texts", enabled = "switch", codemode = "switch", timeout = "count" }
+schema.remote = { url = "text", headers = "texts", oauth = { or-false = true, keys = { clientId = "text", clientSecret = "text", scope = "text", callbackPort = "port", redirectUri = "text" }, aliases = { client_id = "clientId", client_secret = "clientSecret", callback_port = "callbackPort", redirect_uri = "redirectUri" } }, enabled = "switch", codemode = "switch", timeout = "count" }
+skip = [
+    { field = "cwd", types = ["local"], reason = "sets cwd, and box starts each server in the workspace" },
+    { text = "{file:", reason = "reads a file with {file:...}, which box does not fill in" },
+    { variables = "strict", reason = "writes {env:...} around text that is not one variable name, which box does not read as OpenCode does" },
+    { secret = [["oauth", "clientSecret"], ["oauth", "client_secret"]], types = ["remote"], reason = "its oauth holds a client secret, which box keeps out of the agent's copy" },
+]
+when = { variable = "inputs.opencode.import-mcp", equals = "true" }
+
+[[mcp-servers]]
+file = "${{ inputs.opencode.config }}/opencode.jsonc"
+kind = "jsonc"
+key = ["mcp", "servers"]
+target = "config/opencode/opencode.jsonc"
+target-key = ["mcp", "servers"]
+types = { local = "stdio", remote = "http" }
+command-list = true
+fields = { environment = "env" }
+env-var-syntax = "{env:NAME}"
+env-var-locations = { command = "references", args = "references", env = "references", headers = "header-references" }
+copy = "references"
+schema.local = { command = "words", cwd = "text", environment = "texts", disabled = "switch", codemode = "switch", timeout = "counts", protocol = ["legacy", "auto", "2026-07-28"], pool = "switch" }
+schema.remote = { url = "text", headers = "texts", oauth = { or-false = true, keys = { client_id = "text", client_secret = "text", scope = "text", callback_port = "port", redirect_uri = "text", auth_server_metadata_url = "text" } }, disabled = "switch", codemode = "switch", timeout = "counts", identity = "text", protocol = ["legacy", "auto", "2026-07-28"], pool = "switch" }
+skip = [
+    { field = "cwd", types = ["local"], reason = "sets cwd, and box starts each server in the workspace" },
+    { text = "{file:", reason = "reads a file with {file:...}, which box does not fill in" },
+    { variables = "strict", reason = "writes {env:...} around text that is not one variable name, which box does not read as OpenCode does" },
+    { secret = [["oauth", "client_secret"]], types = ["remote"], reason = "its oauth holds a client secret, which box keeps out of the agent's copy" },
+]
 when = { variable = "inputs.opencode.import-mcp", equals = "true" }
 
 # What the box does, and the profile to change (docs/design/cli/decisions.md#an-agent-pack-tells-its-agent-about-the-box).
