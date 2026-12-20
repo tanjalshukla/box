@@ -245,13 +245,20 @@ run, `box` reads the table of files inside the program file, and copies each nat
 `~/.strands/box/code/<sha256 of the program file>/` under the name that Bun looks for. It points
 `BUN_TMPDIR` at that folder, and the agent can read the folder and load the copies, but not write
 there. Bun finds each copy and writes nothing. `box` runs no part of the program to do this, and
-it copies only libraries, not other files that the program packs, such as helper programs.
+it copies only libraries, not other files that the program packs, such as helper programs, unless
+`programs` names one.
+
+`programs` is optional: a table of environment variables, each naming a program that the program
+file packs, such as `programs = { OPENCODE_RIPGREP_PATH = "rg" }`. `box` copies the executable that
+Bun packed as `rg-<hash>.` into the code folder under that name, lets the agent run that copy, and
+sets the variable to its path.
 
 `box` refuses the run when:
 
 - the agent's command does not start with the program's full path;
 - the program, as written or as its real file, lies in the workspace, storage, or the box home;
-- the agent's environment sets `BUN_TMPDIR`;
+- the agent's environment sets `BUN_TMPDIR` or a variable that `programs` names;
+- the program's table packs no program that `programs` names;
 - the program's table is not one that `box` reads. `box` reads the table that Bun 1.4 writes, and
   a later Bun can change it. A launcher script or a shim has no table, so the refusal names the
   input that chose the program, such as `opencode.path`, and `box profile create` lists it as a

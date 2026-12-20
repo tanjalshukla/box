@@ -30,6 +30,15 @@ impl System {
     }
 }
 
+/// One program of the table, such as the `rg` that OpenCode packs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packed {
+    /// The file's name as Bun packed it, such as `rg-6kthqq86.`, which its copy keeps.
+    pub name: String,
+    /// Where the program's bytes lie in the program file.
+    pub bytes: Range<usize>,
+}
+
 /// One native library of the table, under the name that Bun gives its copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Library {
@@ -116,6 +125,44 @@ pub fn native_libraries(program: &[u8], system: System, user: u32) -> Result<Vec
         }
     }
     Ok(copies)
+}
+
+/// The program `name` that the Bun table of `program` packs, an executable of the program's own
+/// format and CPU under the name that Bun gives a packed file, `<name>-<hash>.`; `None` when the
+/// table packs none.
+pub fn packed_program(
+    program: &[u8],
+    system: System,
+    name: &str,
+) -> Result<Option<Packed>, String> {
+    let (section, machine) = section(program, system)?;
+    let mut found: Option<Packed> = None;
+    for record in records(program, graph(program, section)?)? {
+        let file = record
+            .name
+            .rsplit(|byte| *byte == b'/')
+            .next()
+            .unwrap_or_default();
+        if record.loader != LOADER_FILE
+            || !is_packed_name(file, name)
+            || !is_executable(&program[record.contents.clone()], system, machine)
+        {
+            continue;
+        }
+        match &found {
+            Some(other) if program[other.bytes.clone()] != program[record.contents.clone()] => {
+                return Err(format!("it packs two different programs named {name}"));
+            }
+            Some(_) => {}
+            None => {
+                found = Some(Packed {
+                    name: String::from_utf8_lossy(file).into_owned(),
+                    bytes: record.contents,
+                });
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The file range of the section that holds Bun's graph in `program`, as Bun writes it for
@@ -315,6 +362,40 @@ fn is_library(bytes: &[u8], system: System, machine: u32) -> bool {
     }
 }
 
+/// Whether `file` is the name that Bun gives a packed file of the program `name`: `<name>-<hash>.`,
+/// whose hash is eight lowercase letters and digits.
+fn is_packed_name(file: &[u8], name: &str) -> bool {
+    file.strip_prefix(name.as_bytes())
+        .and_then(|rest| rest.strip_prefix(b"-"))
+        .and_then(|rest| rest.strip_suffix(b"."))
+        .is_some_and(|hash| {
+            hash.len() == 8
+                && hash
+                    .iter()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
+/// Whether `bytes` are a program that `system`'s loader starts on the CPU `machine`: a Mach-O
+/// executable, or an ELF executable, position-independent or not.
+fn is_executable(bytes: &[u8], system: System, machine: u32) -> bool {
+    const MH_EXECUTE: u32 = 2;
+    const ET_EXEC: u16 = 2;
+    const ET_DYN: u16 = 3;
+    match system {
+        System::Macos => {
+            u32_at(bytes, 0) == Some(MH_MAGIC_64)
+                && u32_at(bytes, 4) == Some(machine)
+                && u32_at(bytes, 12) == Some(MH_EXECUTE)
+        }
+        System::Linux => {
+            bytes.starts_with(ELF64_LE)
+                && matches!(u16_at(bytes, 16), Some(ET_EXEC | ET_DYN))
+                && u16_at(bytes, 18).map(u32::from) == Some(machine)
+        }
+    }
+}
+
 /// The `N` bytes at `at` of `bytes`, when `bytes` holds them.
 fn bytes_at<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
     bytes.get(at..at.checked_add(N)?)?.try_into().ok()
@@ -409,6 +490,32 @@ pub mod fixture {
     /// `body`.
     pub fn library(system: System, body: &[u8]) -> Vec<u8> {
         let mut bytes = header(system, false);
+        bytes.extend_from_slice(body);
+        bytes
+    }
+
+    /// The name that OpenCode 2.6's table gives its rg.
+    pub const OPENCODE_RG: &str = "/$bunfs/root/rg-6kthqq86.";
+
+    /// A program of `system`'s format that packs what `box` copies from OpenCode 2.6: one native
+    /// library and its rg.
+    pub fn opencode(system: System) -> Vec<u8> {
+        let library = library(system, b"opentui");
+        let name = format!("/$bunfs/root/libopentui.{}", system.library_extension());
+        let rg = executable(system, b"rg");
+        program(
+            system,
+            &[
+                (&name, super::LOADER_FILE, &library),
+                (OPENCODE_RG, super::LOADER_FILE, &rg),
+            ],
+        )
+    }
+
+    /// A program of `system`'s format for the fixtures' CPU, whose bytes after its header are
+    /// `body`.
+    pub fn executable(system: System, body: &[u8]) -> Vec<u8> {
+        let mut bytes = header(system, true);
         bytes.extend_from_slice(body);
         bytes
     }
@@ -526,7 +633,7 @@ pub mod fixture {
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::{library, program};
+    use super::fixture::{self, library, program};
     use super::*;
 
     /// A program that the hand readers listed (`bunfs_list.py` for Mach-O, `bun_elf.py` for ELF).
@@ -739,6 +846,46 @@ mod tests {
             ],
         );
         assert_eq!(native_libraries(&program, System::Linux, 0), Ok(Vec::new()));
+    }
+
+    /// **A packed program is the executable that Bun names `<name>-<hash>.`**: not a Mach-O library
+    /// under that name, not another program whose name starts the same, and not two different
+    /// files.
+    #[test]
+    fn a_packed_program_is_the_executable_under_its_own_packed_name() {
+        for system in [System::Macos, System::Linux] {
+            let rg = fixture::executable(system, b"rg");
+            let files: &[(&str, u8, &[u8])] = &[
+                (
+                    "/$bunfs/root/rg-0lib0lib.",
+                    LOADER_FILE,
+                    &library(System::Macos, b"lib"),
+                ),
+                ("/$bunfs/root/rgx-6kthqq86.", LOADER_FILE, &rg),
+                ("/$bunfs/root/rg-6kthqq86.", LOADER_FILE, &rg),
+            ];
+            let packing = program(system, files);
+            let packed = packed_program(&packing, system, "rg")
+                .expect("a table the reader knows")
+                .expect("the packed rg");
+            assert_eq!(packed.name, "rg-6kthqq86.", "{system:?}");
+            assert_eq!(packing[packed.bytes], rg[..], "{system:?}");
+            assert_eq!(
+                packed_program(&packing, system, "opencode-pty"),
+                Ok(None),
+                "{system:?}"
+            );
+            let other = fixture::executable(system, b"another rg");
+            let two: &[(&str, u8, &[u8])] = &[
+                ("/$bunfs/root/rg-6kthqq86.", LOADER_FILE, &rg),
+                ("/$bunfs/root/rg-1ky2053z.", LOADER_FILE, &other),
+            ];
+            assert_eq!(
+                packed_program(&program(system, two), system, "rg"),
+                Err("it packs two different programs named rg".into()),
+                "{system:?}"
+            );
+        }
     }
 
     #[test]

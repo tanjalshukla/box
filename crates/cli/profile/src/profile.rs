@@ -93,9 +93,9 @@ pub struct Resolved {
     pub servers: crate::mcp::Servers,
     #[serde(skip)]
     pub tools: crate::tool::Tools,
-    /// The runtime that a pack's `[code]` names, whose native code the run copies first.
+    /// What a pack's `[code]` names, whose native code and programs the run copies first.
     #[serde(skip)]
-    pub code: Option<CodeRuntime>,
+    pub code: Option<Code>,
     /// How the agent's program serves its own client, from a pack's `[own-server]`.
     #[serde(skip)]
     pub own_server: Option<crate::own_server::OwnServer>,
@@ -184,6 +184,16 @@ impl ProjectAccess {
     pub fn writes(self) -> bool {
         self == Self::Write
     }
+}
+
+/// A pack's `[code]`: the runtime that built the agent's program, and the programs that the
+/// runtime's table packs and the agent runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    pub runtime: CodeRuntime,
+    /// Each packed program the agent runs, by the variable that names its copy, such as `rg` by
+    /// `OPENCODE_RIPGREP_PATH`.
+    pub programs: BTreeMap<String, String>,
 }
 
 /// The runtime of an agent program that unpacks native code at run time, which `[code]` names.

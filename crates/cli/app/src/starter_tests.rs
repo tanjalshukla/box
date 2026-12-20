@@ -1444,15 +1444,12 @@ fn each_path_through_each_shipped_starter_writes_a_profile_that_resolves() {
     }
 }
 
-/// Write at `path` a Bun program for this host that packs one native library, as OpenCode does.
+/// Write at `path` a Bun program for this host that packs what box copies from OpenCode.
 #[cfg(target_os = "macos")]
 fn opencode_program(path: &std::path::Path) {
     use strands_box_cli_profile::bun_table::{System, fixture};
-    let system = System::host();
-    let library = fixture::library(system, b"opentui");
-    let name = format!("/$bunfs/root/libopentui.{}", system.library_extension());
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-    std::fs::write(path, fixture::program(system, &[(&name, 5, &library)])).expect("a program");
+    std::fs::write(path, fixture::opencode(System::host())).expect("a program");
     crate::test_support::executable(path);
 }
 

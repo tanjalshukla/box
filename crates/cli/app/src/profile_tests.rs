@@ -540,11 +540,21 @@ fn a_misspelled_key_in_an_agent_pack_names_its_line() {
 fn a_pack_names_the_runtime_of_its_code_folder_and_a_profile_cannot() {
     let scene = Scene::new();
     let pack = |code: &str| format!("[code]\n{code}\n[agent]\ncommand = [\"/bin/x\"]");
-    scene.share("bun", &pack("runtime = \"bun\""));
+    scene.share(
+        "bun",
+        &pack("runtime = \"bun\"\nprograms = { OPENCODE_RIPGREP_PATH = \"rg\" }"),
+    );
     let resolved = scene
         .resolve(&profile("packs = [\"@box/bun\"]"))
         .expect("a resolved profile");
-    assert_eq!(resolved.code, Some(crate::profile::CodeRuntime::Bun));
+    assert_eq!(
+        resolved.code,
+        Some(crate::profile::Code {
+            runtime: crate::profile::CodeRuntime::Bun,
+            programs: [("OPENCODE_RIPGREP_PATH".into(), "rg".into())].into(),
+        })
+    );
+    let programs = "`code.programs` is a table of variables, each naming a program";
     for (code, expected) in [
         ("", "`[code]` needs `runtime`, one of \"bun\""),
         (
@@ -554,6 +564,16 @@ fn a_pack_names_the_runtime_of_its_code_folder_and_a_profile_cannot() {
         (
             "runtime = \"bun\"\nvariable = \"BUN_TMPDIR\"",
             "`[code]` holds the unknown key `variable`",
+        ),
+        ("runtime = \"bun\"\nprograms = [\"rg\"]", programs),
+        ("runtime = \"bun\"\nprograms = { 1RG = \"rg\" }", programs),
+        (
+            "runtime = \"bun\"\nprograms = { RG = \"bin/rg\" }",
+            programs,
+        ),
+        (
+            "runtime = \"bun\"\nprograms = { BUN_TMPDIR = \"rg\" }",
+            "`code.programs` cannot set BUN_TMPDIR",
         ),
     ] {
         scene.share("bun", &pack(code));

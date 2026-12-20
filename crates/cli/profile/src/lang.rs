@@ -1156,8 +1156,8 @@ fn check_experimental_features(table: &toml::Table) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Refuse a `[code]` table that holds a key other than `runtime`, or a `runtime` that `box` does not
-/// know.
+/// Refuse a `[code]` table that holds a key other than `runtime` and `programs`, a `runtime` that
+/// `box` does not know, or a `programs` entry that is not a variable naming a program.
 fn check_code(table: &toml::Table) -> Result<(), Refusal> {
     let Some(code) = table.get(CODE) else {
         return Ok(());
@@ -1165,20 +1165,59 @@ fn check_code(table: &toml::Table) -> Result<(), Refusal> {
     let values = crate::profile::CodeRuntime::VALUES
         .map(|value| format!("{value:?}"))
         .join(", ");
-    refuse_unknown_keys(table, &[CODE], &["runtime"])?;
-    match code.get("runtime") {
-        Some(toml::Value::String(value)) if crate::profile::CodeRuntime::parse(value).is_some() => {
-            Ok(())
+    refuse_unknown_keys(table, &[CODE], &["runtime", "programs"])?;
+    let runtime = match code.get("runtime") {
+        Some(toml::Value::String(value)) => crate::profile::CodeRuntime::parse(value),
+        Some(_) => None,
+        None => {
+            return Err(Refusal::at(
+                format!("`[{CODE}]` needs `runtime`, one of {values}"),
+                &[CODE],
+            ));
         }
-        Some(_) => Err(Refusal::at(
+    }
+    .ok_or_else(|| {
+        Refusal::at(
             format!("`{CODE}.runtime` is one of {values}"),
             &[CODE, "runtime"],
-        )),
-        None => Err(Refusal::at(
-            format!("`[{CODE}]` needs `runtime`, one of {values}"),
-            &[CODE],
-        )),
+        )
+    })?;
+    let Some(programs) = code.get("programs") else {
+        return Ok(());
+    };
+    let not_programs = || {
+        Refusal::at(
+            format!(
+                "`{CODE}.programs` is a table of variables, each naming a program that the \
+                 program file packs, such as {{ OPENCODE_RIPGREP_PATH = \"rg\" }}"
+            ),
+            &[CODE, "programs"],
+        )
+    };
+    for (variable, program) in programs.as_table().ok_or_else(not_programs)? {
+        let named = program.as_str().is_some_and(crate::tool::is_tool_name);
+        if !named || !is_variable_name(variable) {
+            return Err(not_programs());
+        }
+        if variable == runtime.variable() {
+            return Err(Refusal::at(
+                format!(
+                    "`{CODE}.programs` cannot set {variable}, which names the code folder itself"
+                ),
+                &[CODE, "programs"],
+            ));
+        }
     }
+    Ok(())
+}
+
+/// Whether `name` is an environment variable's name: letters, digits, and `_`, not starting with a
+/// digit.
+fn is_variable_name(name: &str) -> bool {
+    name.chars()
+        .next()
+        .is_some_and(|first| !first.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Refuse a `[project]` table that holds a key other than `access`, or an `access` other than
@@ -4347,8 +4386,8 @@ pub(crate) struct Expanded {
     pub(crate) mcp_sources: Vec<mcp::Source>,
     /// Each tool table path that does not exist on this host, as `(tool, path)`.
     pub(crate) dropped: Vec<(String, String)>,
-    /// The runtime that `[code]` names.
-    pub(crate) code: Option<crate::profile::CodeRuntime>,
+    /// What `[code]` names.
+    pub(crate) code: Option<crate::profile::Code>,
     /// How the agent's program serves its own client, from `[own-server]`.
     pub(crate) own_server: Option<crate::own_server::OwnServer>,
 }
@@ -4499,11 +4538,23 @@ pub(crate) fn expand(
             tool_storage.insert(name.clone(), directories);
         }
     }
-    let code = table
-        .get(CODE)
-        .and_then(|code| code.get("runtime"))
-        .and_then(toml::Value::as_str)
-        .and_then(crate::profile::CodeRuntime::parse);
+    let code = table.get(CODE).and_then(|code| {
+        Some(crate::profile::Code {
+            runtime: code
+                .get("runtime")
+                .and_then(toml::Value::as_str)
+                .and_then(crate::profile::CodeRuntime::parse)?,
+            programs: code
+                .get("programs")
+                .and_then(toml::Value::as_table)
+                .into_iter()
+                .flatten()
+                .filter_map(|(variable, program)| {
+                    Some((variable.clone(), program.as_str()?.to_string()))
+                })
+                .collect(),
+        })
+    });
     let own_server =
         crate::own_server::OwnServer::of(&table).map_err(|refusal| refused(refusal.reason))?;
     for key in LANGUAGE_KEYS {

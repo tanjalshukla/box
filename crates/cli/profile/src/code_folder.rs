@@ -1,4 +1,4 @@
-//! The agent's code folder: the native libraries that its program unpacks at run time, copied before the run into a folder that the agent may read and map but never write.
+//! The agent's code folder: the native libraries that its program unpacks at run time, and the packed programs that the agent runs, copied before the run into a folder that the agent may read, map, and run from but never write.
 
 use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
@@ -7,18 +7,21 @@ use std::path::{Path, PathBuf};
 use crate::bun_table::{self, System};
 use crate::error::Error;
 use crate::files::{io_error, move_new_at, open_real_directory};
-use crate::profile::{CodeRuntime, Resolved};
+use crate::profile::{Code, CodeRuntime, Resolved};
 
 /// The folder of the box home that holds one code folder for each program file.
 const CODE: &str = "code";
 
-/// The mode of each copy: read only, and on Linux execute too, because Box Core grants exec only
-/// on an executable file.
+/// The mode of each library's copy: read only, and on Linux execute too, because Box Core grants
+/// exec only on an executable file.
 const COPY_MODE: u32 = if cfg!(target_os = "linux") {
     0o500
 } else {
     0o400
 };
+
+/// The mode of each packed program's copy, which the agent runs.
+const PROGRAM_MODE: u32 = 0o500;
 
 /// One run's code folder, and the copies that fill it.
 pub struct CodeFolder {
@@ -30,19 +33,23 @@ pub struct CodeFolder {
     folder: PathBuf,
     /// The folder below which `box` makes `code/` without following a link.
     base: PathBuf,
-    /// Each copy: the name that the runtime looks for, and the library's bytes.
-    copies: Vec<(String, Vec<u8>)>,
+    /// Each copy: its name, which for a library is the name that the runtime looks for, its
+    /// bytes, and its mode.
+    copies: Vec<(String, Vec<u8>, u32)>,
+    /// Each packed program's copy, by the variable that names it.
+    programs: Vec<(String, String)>,
 }
 
 impl CodeFolder {
     /// Read `program` once: the sha256 of its bytes names the folder in `box_home`, and its table
-    /// gives the copies.
+    /// gives the copies of its libraries and of each program that `code` names.
     pub fn for_program(
-        runtime: CodeRuntime,
+        code: &Code,
         program: &Path,
         home: &Path,
         box_home: &Path,
     ) -> Result<Self, Error> {
+        let runtime = code.runtime;
         let bytes = std::fs::read(program).map_err(|source| io_error("read", program, source))?;
         let digest: String = ring::digest::digest(&ring::digest::SHA256, &bytes)
             .as_ref()
@@ -56,23 +63,36 @@ impl CodeFolder {
         } else {
             nix::unistd::geteuid().as_raw()
         };
-        let libraries = match runtime {
-            CodeRuntime::Bun => bun_table::native_libraries(&bytes, System::host(), user),
-        }
-        .map_err(|reason| Error::CodeTable {
+        let refused = |reason: String| Error::CodeTable {
             program: program.to_path_buf(),
             runtime: runtime.name(),
             reason,
-        })?;
+        };
+        let libraries = match runtime {
+            CodeRuntime::Bun => bun_table::native_libraries(&bytes, System::host(), user),
+        }
+        .map_err(refused)?;
+        let mut copies: Vec<(String, Vec<u8>, u32)> = libraries
+            .into_iter()
+            .map(|library| (library.name, bytes[library.bytes].to_vec(), COPY_MODE))
+            .collect();
+        let mut programs = Vec::new();
+        for (variable, name) in &code.programs {
+            let packed = match runtime {
+                CodeRuntime::Bun => bun_table::packed_program(&bytes, System::host(), name),
+            }
+            .map_err(refused)?
+            .ok_or_else(|| refused(format!("its table packs no program named {name}")))?;
+            programs.push((variable.clone(), packed.name.clone()));
+            copies.push((packed.name, bytes[packed.bytes].to_vec(), PROGRAM_MODE));
+        }
         Ok(Self {
             runtime,
             program: program.to_path_buf(),
             folder: box_home.join(CODE).join(digest),
             base: crate::host::box_home_base(home, box_home).to_path_buf(),
-            copies: libraries
-                .into_iter()
-                .map(|library| (library.name, bytes[library.bytes].to_vec()))
-                .collect(),
+            copies,
+            programs,
         })
     }
 
@@ -86,32 +106,46 @@ impl CodeFolder {
         &self.folder
     }
 
-    /// Point the runtime's variable at the folder, and grant the agent read on it and, on Linux,
-    /// exec on each copy; refuse an agent whose environment already sets the variable.
+    /// Point the runtime's variable at the folder and each program's variable at its copy, and
+    /// grant the agent read on the folder, exec on each program's copy, and on Linux exec on each
+    /// library's copy; refuse an agent whose environment already sets one of the variables.
     pub fn grant(&self, resolved: &mut Resolved) -> Result<(), String> {
-        let variable = self.runtime.variable();
-        if resolved.agent.env.contains_key(variable) {
-            return Err(format!(
-                "`[code] runtime = {:?}` points {variable} at the agent's code folder, so the \
-                 agent's environment cannot set {variable} too; remove it",
-                self.runtime.name()
-            ));
-        }
+        let runtime = self.runtime.variable();
         let folder = self.folder.display().to_string();
-        resolved
-            .agent
-            .env
-            .insert(variable.to_string(), folder.clone());
+        let pointed = std::iter::once((runtime, folder.clone())).chain(self.programs.iter().map(
+            |(variable, name)| {
+                (
+                    variable.as_str(),
+                    self.folder.join(name).display().to_string(),
+                )
+            },
+        ));
+        for (variable, path) in pointed {
+            if resolved.agent.env.contains_key(variable) {
+                return Err(format!(
+                    "`[code]` points {variable} at the agent's code folder, so the agent's \
+                     environment cannot set {variable} too; remove it"
+                ));
+            }
+            resolved.agent.env.insert(variable.to_string(), path);
+        }
         resolved.agent.filesystem.read.push(folder);
         // Box Core adds the libraries that a file links only for an exec grant on that one file.
-        if cfg!(target_os = "linux") {
-            resolved.agent.filesystem.exec.extend(
-                self.copies
-                    .iter()
-                    .map(|(name, _)| self.folder.join(name).display().to_string()),
-            );
-        }
+        let run = |(name, _, mode): &(String, Vec<u8>, u32)| {
+            (cfg!(target_os = "linux") || *mode == PROGRAM_MODE)
+                .then(|| self.folder.join(name).display().to_string())
+        };
+        resolved
+            .agent
+            .filesystem
+            .exec
+            .extend(self.copies.iter().filter_map(run));
         Ok(())
+    }
+
+    /// How many of the copies are packed programs.
+    pub fn program_count(&self) -> usize {
+        self.programs.len()
     }
 
     /// Write the folder when it is missing, by one move that replaces nothing of a folder filled
@@ -128,7 +162,7 @@ impl CodeFolder {
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in(code)
             .map_err(|source| io_error("create a folder in", code, source))?;
-        for (name, bytes) in &self.copies {
+        for (name, bytes, mode) in &self.copies {
             let path = staged.path().join(name);
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
@@ -138,7 +172,7 @@ impl CodeFolder {
                 .map_err(|source| io_error("write", &path, source))?;
             file.write_all(bytes)
                 .map_err(|source| io_error("write", &path, source))?;
-            file.set_permissions(std::fs::Permissions::from_mode(COPY_MODE))
+            file.set_permissions(std::fs::Permissions::from_mode(*mode))
                 .map_err(|source| io_error("protect", &path, source))?;
         }
         let moved = move_new_at(
@@ -182,7 +216,11 @@ impl CodeFolder {
             })
             .map_err(|source| io_error("read", &self.folder, source))?;
         found.sort();
-        let mut expected: Vec<&str> = self.copies.iter().map(|(name, _)| name.as_str()).collect();
+        let mut expected: Vec<&str> = self
+            .copies
+            .iter()
+            .map(|(name, _, _)| name.as_str())
+            .collect();
         expected.sort_unstable();
         if found != expected {
             return Err(changed(format!(
@@ -190,7 +228,7 @@ impl CodeFolder {
             )));
         }
         let user = nix::unistd::geteuid().as_raw();
-        for (name, bytes) in &self.copies {
+        for (name, bytes, mode) in &self.copies {
             let path = self.folder.join(name);
             let mut held = Vec::new();
             let same = std::fs::OpenOptions::new()
@@ -202,7 +240,7 @@ impl CodeFolder {
                     let kept = metadata.is_file()
                         && metadata.nlink() == 1
                         && metadata.uid() == user
-                        && metadata.mode() & 0o7777 == COPY_MODE
+                        && metadata.mode() & 0o7777 == *mode
                         && metadata.len() == bytes.len() as u64;
                     if kept {
                         file.take(bytes.len() as u64 + 1).read_to_end(&mut held)?;
@@ -240,8 +278,16 @@ mod tests {
             .collect();
         let program = scratch.join("agent");
         std::fs::write(&program, fixture::program(system, &files)).expect("a program");
-        CodeFolder::for_program(CodeRuntime::Bun, &program, scratch, &scratch.join("box"))
+        CodeFolder::for_program(&bun(), &program, scratch, &scratch.join("box"))
             .expect("a code folder")
+    }
+
+    /// The `[code]` of a Bun program that names no packed program.
+    fn bun() -> Code {
+        Code {
+            runtime: CodeRuntime::Bun,
+            programs: Default::default(),
+        }
     }
 
     #[test]
@@ -258,7 +304,7 @@ mod tests {
         };
         assert_eq!(mode(code.folder()), 0o700);
         let mut written = Vec::new();
-        for (name, bytes) in &code.copies {
+        for (name, bytes, _) in &code.copies {
             let path = code.folder().join(name);
             assert_eq!(std::fs::read(&path).expect("a copy"), *bytes);
             assert_eq!(mode(&path), COPY_MODE, "{name}");
@@ -268,7 +314,7 @@ mod tests {
         let kept: Vec<u64> = code
             .copies
             .iter()
-            .map(|(name, _)| {
+            .map(|(name, _, _)| {
                 std::fs::metadata(code.folder().join(name))
                     .expect("metadata")
                     .ino()
@@ -287,7 +333,7 @@ mod tests {
         let scratch = tempfile::tempdir().expect("a folder");
         let code = code_folder(scratch.path(), &[b"opentui"]);
         code.fill().expect("a fill");
-        let (name, bytes) = &code.copies[0];
+        let (name, bytes, _) = &code.copies[0];
         let copy = code.folder().join(name);
         let refused = |what: &str| {
             let refused = code.fill().expect_err(what);
@@ -347,7 +393,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&elsewhere).expect("a folder").count(), 0);
 
         let other = scratch.path().join("other");
-        CodeFolder::for_program(CodeRuntime::Bun, code.program(), scratch.path(), &other)
+        CodeFolder::for_program(&bun(), code.program(), scratch.path(), &other)
             .and_then(|written| written.fill())
             .expect("the same copies under another box home");
         std::fs::remove_file(box_home.join(CODE)).expect("the link removed");

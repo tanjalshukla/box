@@ -193,6 +193,36 @@ fn an_opencode_box_gets_only_the_listed_host_variables_that_the_shell_sets() {
     assert_eq!(env(true, Some("false")), baseline);
 }
 
+/// **An OpenCode box runs the rg that OpenCode packs, from its code folder, on a host with no rg**:
+/// `OPENCODE_RIPGREP_PATH` names the copy, the agent may run that file, and no host rg is asked
+/// for.
+#[test]
+fn an_opencode_box_runs_the_rg_that_opencode_packs() {
+    let host = FakeHost::new();
+    bun_program(&host.brew().join("bin/opencode"));
+    let generated = host
+        .trial()
+        .with("opencode")
+        .generate()
+        .expect("a configuration on a host with no rg");
+    let file = box_toml(&generated);
+    let env = &file["agent"]["env"];
+    let folder = Path::new(env["BUN_TMPDIR"].as_str().expect("the code folder"));
+    let rg = folder.join(
+        strands_box_cli_profile::bun_table::fixture::OPENCODE_RG
+            .trim_start_matches("/$bunfs/root/"),
+    );
+    assert_eq!(
+        env["OPENCODE_RIPGREP_PATH"].as_str().map(Path::new),
+        Some(rg.as_path())
+    );
+    assert!(
+        strings(&file["agent"]["filesystem"]["exec"]).contains(&rg.display().to_string()),
+        "{}",
+        generated.box_toml()
+    );
+}
+
 /// **An OpenCode box reads an organization's managed settings folder as on the host**: the folder,
 /// each settings file that a link deploys from elsewhere, and on macOS plutil, which OpenCode runs
 /// to read the managed preferences.
@@ -428,14 +458,11 @@ fn instructions(config: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Write a Bun program for this host at `path` that packs one native library, as OpenCode does, so
-/// the pack's `[code]` row reads its table.
+/// Write a Bun program for this host at `path` that packs what box copies from OpenCode, so the
+/// pack's `[code]` row reads its table.
 fn bun_program(path: &Path) {
     use strands_box_cli_profile::bun_table::{System, fixture};
-    let system = System::host();
-    let library = fixture::library(system, b"opentui");
-    let name = format!("/$bunfs/root/libopentui.{}", system.library_extension());
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
-    std::fs::write(path, fixture::program(system, &[(&name, 5, &library)])).expect("a program");
+    std::fs::write(path, fixture::opencode(System::host())).expect("a program");
     executable(path);
 }

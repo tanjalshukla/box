@@ -575,8 +575,9 @@ write.
 | Program | `code_program` | The agent's command starts with a full path, and neither it nor its real file lies in the workspace, storage, or a box home. |
 | Read | `CodeFolder::for_program`, `bun_table::native_libraries` | `box` reads the program file once. The sha256 of those bytes names the folder, `code/<sha256>/` in the box home. The reader finds Bun's graph in the Mach-O section `__BUN,__bun` or the ELF section `.bun`, and refuses a graph that does not match Bun 1.4's layout: the trailer, a byte count that ends where the offsets start, whole 52-byte records whose names and contents lie in the graph, and names in Bun's virtual folder `/$bunfs/`. It keeps each Node-API add-on and each packed file with the system's library extension whose bytes are a library for the program's CPU, keeps one copy of a library that the table packs twice, and refuses two libraries whose bytes overlap. |
 | Name | `bun_table::native_libraries` | Each copy gets the name that Bun computes, `.bun-<user ID>-<wyhash of the bytes>.<extension>`: `node` for an add-on, and `dylib` or `so` for a library that `bun:ffi` opens. The user ID is the agent's in its box: the operator's on macOS, and 0 on Linux, where Box Core maps the operator to user 0 of the box's user namespace. A name comes from the bytes, never from the table, so no table entry names a path. |
-| Grant | `CodeFolder::grant` | `BUN_TMPDIR` names the folder, and the agent gets a read grant on it. On Linux each copy also gets an exec grant of its own, because Box Core adds the libraries that a file links only for an exec grant on that one file, and that grant needs mode `0500`. `compile::refuse_reach` refuses every write grant of the agent, a tool, or an MCP server that holds the box home or lies in it, except in storage and in the run's scratch folder, and `code/` is in neither. |
-| Fill | `CodeFolder::fill` | When the folder is missing, `box` writes each copy into a new folder beside it, with mode `0400`, or `0500` on Linux, and moves that folder into place in one step that replaces nothing and follows no link; when another run moved its folder there first, `box` checks that one. When the folder is there, `box` checks that it holds exactly the copies, each a regular file of the operator's with one link, its mode, and its bytes, and refuses the run otherwise. |
+| Program copies | `bun_table::packed_program` | For each program that `[code] programs` names, such as `rg`, the reader takes the packed file named `<name>-<hash>.` whose bytes are an executable for the program's format and CPU, refuses two different ones, and refuses a table that packs none. Its copy keeps that packed name, so it never shadows a program name on `PATH`. |
+| Grant | `CodeFolder::grant` | `BUN_TMPDIR` names the folder, each variable of `programs` names its program's copy, and the agent gets a read grant on the folder and an exec grant on each program's copy. On Linux each library's copy also gets an exec grant of its own, because Box Core adds the libraries that a file links only for an exec grant on that one file, and that grant needs mode `0500`. `compile::refuse_reach` refuses every write grant of the agent, a tool, or an MCP server that holds the box home or lies in it, except in storage and in the run's scratch folder, and `code/` is in neither. |
+| Fill | `CodeFolder::fill` | When the folder is missing, `box` writes each copy into a new folder beside it, with mode `0400`, or `0500` on Linux and for a program, and moves that folder into place in one step that replaces nothing and follows no link; when another run moved its folder there first, `box` checks that one. When the folder is there, `box` checks that it holds exactly the copies, each a regular file of the operator's with one link, its mode, and its bytes, and refuses the run otherwise. |
 
 Bun reuses a copy when it is a regular file of the agent's user with the right size, and it checks
 no content. That is why the folder must stay outside every write grant: the read-only folder, and
@@ -588,8 +589,11 @@ reuses one, so its libraries do not load either. On Linux, Box Core refuses the 
 links a library that no system library folder holds, such as the musl build of a library that a
 program packs beside its glibc build, on a host with no `libc.so`.
 
-`box` copies only libraries. A packed helper program, such as OpenCode's `opencode-pty`, would need
-an exec grant of its own, and OpenCode's starts in a session of its own, so `box` leaves it out.
+`box` copies a packed program only when `programs` names it. OpenCode's `rg` is one: OpenCode's
+grep and glob tools run it from `OPENCODE_RIPGREP_PATH` when `PATH` has no rg, and its own copy in
+the cache is in a folder that the agent writes. The copy holds the same bytes as the program file
+that the agent already runs, from a folder that the agent cannot write, so the exec grant adds no
+code that the agent chose. OpenCode's `opencode-pty` stays out: it starts in a session of its own.
 
 ## Experimental native filesystem policy
 

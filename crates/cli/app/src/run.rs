@@ -485,7 +485,7 @@ pub(crate) fn agent_code_folder(
     storage: &Path,
     host: &Host,
 ) -> Result<Option<strands_box_cli_profile::code_folder::CodeFolder>, Error> {
-    let Some(runtime) = resolved.code else {
+    let Some(code) = &resolved.code else {
         return Ok(None);
     };
     let spelling = resolved.agent.command.first().cloned().unwrap_or_default();
@@ -502,7 +502,7 @@ pub(crate) fn agent_code_folder(
         reason,
     })?;
     match strands_box_cli_profile::code_folder::CodeFolder::for_program(
-        runtime,
+        code,
         &program,
         &host.home,
         &host.box_home,
@@ -1287,9 +1287,24 @@ impl Launcher {
                 Some(code) => {
                     phase("Copying native libraries");
                     code.fill()?.filter(|copied| *copied > 0).map(|copied| {
+                        let programs = code.program_count();
+                        let libraries = copied - programs;
+                        let mut what = format!(
+                            "{libraries} native {}",
+                            if libraries == 1 {
+                                "library"
+                            } else {
+                                "libraries"
+                            }
+                        );
+                        if programs > 0 {
+                            what.push_str(&format!(
+                                " and {programs} {}",
+                                if programs == 1 { "program" } else { "programs" }
+                            ));
+                        }
                         format!(
-                            "copied {copied} native {} of {} into {}, once for this program file",
-                            if copied == 1 { "library" } else { "libraries" },
+                            "copied {what} of {} into {}, once for this program file",
                             tilde(home, code.program()),
                             tilde(home, code.folder())
                         )

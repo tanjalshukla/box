@@ -68,8 +68,13 @@ default = true
 # the agent reads but never writes, and Bun finds each copy there and writes nothing. The packed
 # helper opencode-pty is not a library, so box leaves it out: OpenCode then runs each command
 # without its process daemon, which would start in a session of its own.
+# OpenCode's grep and glob tools run rg: the first on PATH, else OPENCODE_RIPGREP_PATH, else the
+# rg that the program file packs, which OpenCode copies into cache/opencode/bin, a folder the box
+# does not run from (core/src/ripgrep/binary.ts). So box copies that rg into the code folder too,
+# and the agent runs it there, with or without an rg on your machine.
 [code]
 runtime = "bun"
+programs = { OPENCODE_RIPGREP_PATH = "rg" }
 
 # Every OpenCode 2.x mode is a client of OpenCode's own server, a second opencode process, which
 # it reaches over HTTP on 127.0.0.1. A Mac has one loopback for every process, so box picks a free
@@ -116,7 +121,7 @@ XDG_CACHE_HOME = "${{ storage.cache }}"
 XDG_STATE_HOME = "${{ storage.state }}"
 TMPDIR = "${{ storage.tmp }}"
 SHELL = "${{ box }}/bin/bash"
-PATH = "${{ tool.rg.root }}:${{ tool.git.root }}:/usr/bin:/bin"
+PATH = "${{ tool.git.root }}:/usr/bin:/bin"
 OPENCODE_DISABLE_AUTOUPDATE = "1"
 # No fetch of the model list from models.opencode.ai; the binary carries a snapshot.
 OPENCODE_DISABLE_MODELS_FETCH = "1"
@@ -142,11 +147,9 @@ OPENCODE_DISABLE_PROJECT_CONFIG = { from = "env:OPENCODE_DISABLE_PROJECT_CONFIG"
 OPENCODE_DISABLE_FREE_MODELS = { from = "env:OPENCODE_DISABLE_FREE_MODELS", when = { variable = "inputs.opencode.import-env", equals = "true" } }
 OPENCODE_LOG_LEVEL = { from = "env:OPENCODE_LOG_LEVEL", when = { variable = "inputs.opencode.import-env", equals = "true" } }
 
-# OpenCode's grep and glob tools start rg themselves, found on PATH. Without one, OpenCode 2.6.4
-# copies the rg that its program file carries into cache/opencode/bin/ripgrep, which the box does
-# not run (a writable folder), so each search fails. So the agent needs the host's rg: on a host
-# without one, the PATH above stops the run and `box profile create` lists the step.
-# @box/rg makes rg a Shell tool only, so the agent needs its own exec of the host's rg.
+# OpenCode's own rg comes from the code folder above. A distro's /usr/bin/rg is on the PATH above,
+# and OpenCode runs it first, so the agent may run it too. @box/rg stays the Shell's rg, for the
+# agent's shell commands, when your machine has one.
 # Your organization's OpenCode settings, read as on your machine: the system configuration folder,
 # its two settings files by name so that a file deployed as a link is read where it points, and on
 # macOS the device's managed preferences, which OpenCode reads with plutil (core/src/config.ts,
@@ -156,8 +159,8 @@ OPENCODE_LOG_LEVEL = { from = "env:OPENCODE_LOG_LEVEL", when = { variable = "inp
 [filesystem]
 read = [
     "${{ inputs.opencode.path }}",
-    "${{ tool.rg.root }}/rg",
     "${{ tool.git.root }}/git",
+    { path = "/usr/bin/rg", optional = true, when = "linux" },
     { path = "/Library/Application Support/opencode", optional = true, when = "macos" },
     { path = "/etc/opencode", optional = true, when = "linux" },
 ]
@@ -172,8 +175,8 @@ read_file = [
 ]
 exec = [
     "${{ inputs.opencode.path }}",
-    "${{ tool.rg.root }}/rg",
     "${{ tool.git.root }}/git",
+    { path = "/usr/bin/rg", optional = true, when = "linux" },
     { path = "/usr/bin/plutil", optional = true, when = "macos" },
 ]
 
