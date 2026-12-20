@@ -86,7 +86,7 @@ fixes keeps them in a README, linked here.
 - [`@box/claude`](../../resources/packs/claude/README.md): Claude Code
 - [`@box/codex`](../../resources/packs/codex/README.md): Codex
 - [`@box/kiro`](../../resources/packs/kiro/README.md): Kiro CLI
-- `@box/opencode`: OpenCode
+- [`@box/opencode`](../../resources/packs/opencode/README.md): OpenCode
 - [`@box/pi`](../../resources/packs/pi/README.md): pi
 
 **Model providers**

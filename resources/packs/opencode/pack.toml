@@ -1,4 +1,4 @@
-# Draft: OpenCode (https://opencode.ai) in a box. Tested with @opencode/cli 2.6.1 (Bun 1.4.4) from npm.
+# OpenCode (https://opencode.ai) in a box. Tested with @opencode/cli 2.5.1, 2.6.1, and 2.6.4 (Bun 1.4.4) from npm.
 [pack]
 name = "@box/opencode"
 version = 1
@@ -27,7 +27,7 @@ values = ["amazon-bedrock", "anthropic"]
 default = "amazon-bedrock"
 
 # OpenCode's global configuration folder: OPENCODE_CONFIG_DIR, else ~/.config/opencode
-# (util/src/global.ts). XDG_CONFIG_HOME also moves it, which this draft does not follow yet.
+# (util/src/global.ts). XDG_CONFIG_HOME also moves it, which the pack does not follow: set opencode.config.
 [inputs.opencode.config]
 description = "The host OpenCode configuration folder."
 from = "env:OPENCODE_CONFIG_DIR"
