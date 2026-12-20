@@ -257,6 +257,32 @@ fn an_opencode_box_reads_an_organizations_managed_settings_folder() {
     }
 }
 
+/// **A launcher script found as OpenCode is a step at create that names `opencode.path`**, as a
+/// missing program is, and the run stops with the same reason, so neither blames only Bun.
+#[test]
+fn a_launcher_script_as_opencode_is_a_step_that_names_its_input() {
+    let host = FakeHost::new();
+    script_with(
+        &host.brew().join("bin/opencode"),
+        "#!/bin/sh\nexec /opt/opencode/bin/opencode \"$@\"\n",
+    );
+    binary(&host.home().join(".cargo/bin/rg"));
+    let created = host.profile().with("opencode").create().expect("a profile");
+    let summary = created.summary(false).replace("\n  ", " ");
+    assert!(
+        summary.contains("If the program is a launcher script or a shim, set `opencode.path`"),
+        "{summary}"
+    );
+    assert!(!summary.contains("✓ OpenCode"), "{summary}");
+    created.write(false).expect("a write");
+    let error = host
+        .launcher()
+        .prepare("opencode", &host.project(), None)
+        .expect_err("a launcher script");
+    let text = error.to_string();
+    assert!(text.contains("set `opencode.path`"), "{text}");
+}
+
 #[test]
 fn an_opencode_run_keeps_its_worktrees_in_the_agents_home() {
     let host = opencode_host();
