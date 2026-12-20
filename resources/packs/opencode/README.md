@@ -154,15 +154,3 @@ Volta, `box profile create` saves the profile and ends with a step to set `openc
 under `[options]` to the real program, `bin/opencode.exe` in the `@opencode/cli` package that the
 launcher runs. For pnpm, that is `$(pnpm root -g)/@opencode/cli/bin/opencode.exe`, written out as a
 full path.
-
-### A run on Linux stops on `needs the shared library 'libc.so'`
-
-Example output:
-
-```text
-strands-box-contain-trampoline: error[H0401]: apply failed: backend 'namespace' failed to apply: '/home/you/.strands/box/code/8d9d02c4.../.bun-0-b8d64bd028763898.so' needs the shared library 'libc.so', which is not in its DT_RUNPATH, its DT_RPATH, or any standard system library directory; the view would be missing it and exec would fail with ENOENT
-```
-
-OpenCode bundles a copy of one library that needs `libc.so`, and a Linux system has `libc.so` only
-with its C development package. Install that package, then run again: `sudo apt install libc6-dev`
-on Debian and Ubuntu, or `sudo dnf install glibc-devel` on Fedora.
