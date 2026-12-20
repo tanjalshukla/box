@@ -331,6 +331,8 @@ pub(crate) struct RunSettings<'a> {
     pub(crate) resources: Option<&'a Path>,
     /// The installed package directory of the running `box`, which later runs trust.
     pub(crate) install: Option<&'a Path>,
+    /// The agent's own port of the running box, which a compile during the run keeps.
+    pub(crate) own_port: Option<u16>,
 }
 
 /// Refuse a workspace that is `home` or holds it.
@@ -442,7 +444,12 @@ pub(crate) fn compile_run(
     if let Some(own) = resolved.own_server.clone() {
         let executable = crate::installation::executable()
             .map_err(|source| io_error("find", Path::new("box"), source))?;
-        crate::own_server::give_the_agent_its_own_server(&mut resolved.agent, &own, &executable)?;
+        crate::own_server::give_the_agent_its_own_server(
+            &mut resolved.agent,
+            &own,
+            &executable,
+            settings.own_port,
+        )?;
     }
     let declared = plugin::sources(&layers)
         .into_iter()
@@ -1229,6 +1236,7 @@ impl Launcher {
                     observations: observations.as_deref_mut(),
                     resources: launcher.resources.as_deref(),
                     install: launcher.install.as_deref(),
+                    own_port: None,
                 },
             )?;
             let refresh = policy::ProfilePolicy::new(
@@ -1955,6 +1963,7 @@ impl Launcher {
                 observations: None,
                 resources: self.resources.as_deref(),
                 install: self.install.as_deref(),
+                own_port: None,
             },
         )?;
         let CopyLines {
@@ -3015,6 +3024,7 @@ mod tests {
                     observations: None,
                     resources: None,
                     install: None,
+                    own_port: None,
                 },
             )
             .unwrap()

@@ -16,7 +16,7 @@ fn the_launcher_reads_the_command_that_box_run_writes() {
     agent.command = ["/opt/opencode", "run", "--port", "--"]
         .map(String::from)
         .to_vec();
-    give_the_agent_its_own_server(&mut agent, &own, Path::new("/opt/box")).expect("wrapped");
+    give_the_agent_its_own_server(&mut agent, &own, Path::new("/opt/box"), None).expect("wrapped");
 
     assert_eq!(agent.command[..2], ["/opt/box", VERB]);
     let [port] = agent.loopback_ports[..] else {

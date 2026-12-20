@@ -48,12 +48,14 @@ const SERVER_GONE: u8 = 4;
 
 // --- box run: the port and the wrapped command ---
 
-/// Give the agent its own server for one run: a loopback port that no program holds now, which
-/// Box Core grants the agent alone, and the agent's command wrapped in `box __own-server`.
+/// Give the agent its own server for one run: a loopback port that no program holds now, or the
+/// run's `port` when the run already has one, which Box Core grants the agent alone, and the
+/// agent's command wrapped in `box __own-server`.
 pub(crate) fn give_the_agent_its_own_server(
     agent: &mut Process,
     own: &OwnServer,
     executable: &Path,
+    port: Option<u16>,
 ) -> Result<(), Error> {
     let executable = executable
         .to_str()
@@ -61,7 +63,10 @@ pub(crate) fn give_the_agent_its_own_server(
             path: executable.to_path_buf(),
         })?
         .to_string();
-    let port = free_loopback_port()?;
+    let port = match port {
+        Some(port) => port,
+        None => free_loopback_port()?,
+    };
     let mut command = vec![
         executable,
         VERB.to_string(),
