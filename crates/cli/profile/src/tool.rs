@@ -860,9 +860,8 @@ pub fn scratch(run: &Path, tool: &str) -> PathBuf {
 }
 
 /// Give each kept tool the base `PATH` and `TMPDIR` it does not set, what its interpreter,
-/// helpers, and the tools its tool pack extends need, and the workspace as far as
-/// `[project] access` allows; drop a tool whose
-/// interpreter a `when` removed.
+/// helpers, and the tools its tool pack extends need, and the workspace and the agent's worktrees
+/// as far as `[project] access` allows; drop a tool whose interpreter a `when` removed.
 pub(crate) fn compose(resolved: &mut Resolved, tools: &mut Tools, workspace: &Path, run: &Path) {
     let access = resolved.project_access();
     tools
@@ -880,7 +879,11 @@ pub(crate) fn compose(resolved: &mut Resolved, tools: &mut Tools, workspace: &Pa
         })
         .map(PathBuf::from)
         .collect();
-    let workspace = workspace.display().to_string();
+    // The project, then the folder of the agent's git worktrees of it.
+    let project_folders: Vec<String> = std::iter::once(workspace)
+        .chain(resolved.storage.worktrees.as_deref())
+        .map(|folder| folder.display().to_string())
+        .collect();
     let mut gone = Vec::new();
     for found in &tools.found {
         if let Some(interpreter) = &found.interpreter
@@ -1028,10 +1031,10 @@ pub(crate) fn compose(resolved: &mut Resolved, tools: &mut Tools, workspace: &Pa
         if !path.is_empty() {
             process.env.insert("PATH".into(), path.join(":"));
         }
-        let entries = access
-            .reads()
-            .then(|| workspace.clone())
-            .into_iter()
+        let entries = project_folders
+            .iter()
+            .filter(|_| access.reads())
+            .cloned()
             .chain(process.filesystem.read.iter().cloned())
             .chain(read)
             .map(PathBuf::from)
@@ -1060,8 +1063,12 @@ pub(crate) fn compose(resolved: &mut Resolved, tools: &mut Tools, workspace: &Pa
         );
         found.read = kept;
         process.filesystem.read = folders;
-        if access.writes() && !process.filesystem.write.contains(&workspace) {
-            process.filesystem.write.insert(0, workspace.clone());
+        if access.writes() {
+            for (index, folder) in project_folders.iter().enumerate() {
+                if !process.filesystem.write.contains(folder) {
+                    process.filesystem.write.insert(index, folder.clone());
+                }
+            }
         }
     }
     let names: Vec<String> = tools.found.iter().map(|found| found.name.clone()).collect();

@@ -986,6 +986,11 @@ Each lives under `~/.strands/box/storage/<profile>/default/agent/` and is shared
 that profile. `${{ storage.config }}` names the example directory. Box creates it, rejects a
 symlink in its place, and supplies agent read/write grants and policy automatically.
 
+`[storage] worktrees` names one folder below a declared directory, such as
+`worktrees = "home/worktrees"`, where the agent keeps its git worktrees of the project. Box creates
+it, and each tool reaches it as `[project] access` lets the tool reach the project, so a program
+that the box's shell starts in a worktree runs there.
+
 Read the existing copy and its source before changing a `[[storage.files]]` row. Changing the
 host source alone does not update an existing ordinary copy.
 

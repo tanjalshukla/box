@@ -282,7 +282,8 @@ fn a_launcher_script_as_opencode_is_a_step_that_names_its_input() {
 }
 
 /// **OpenCode's worktrees go in the agent's home**, where the box's Shell starts commands, and not
-/// in OpenCode's data folder, where it starts none.
+/// in OpenCode's data folder, where it starts none; each tool reads and writes that folder, so a
+/// program that the Shell starts in a worktree runs there and not in the project.
 #[test]
 fn an_opencode_run_keeps_its_worktrees_in_the_agents_home() {
     let host = opencode_host();
@@ -291,13 +292,32 @@ fn an_opencode_run_keeps_its_worktrees_in_the_agents_home() {
         .prepare("opencode", &host.project(), None)
         .expect("a launch");
     let agent = storage_root(&host.home().join(".strands/box"), "opencode").join("agent");
+    let worktrees = agent.join("home/worktrees");
     let settings = json(&agent.join("config/opencode/opencode.json"));
     assert_eq!(
         settings["worktree"]["directory"]
             .as_str()
             .map(PathBuf::from),
-        Some(agent.join("home/worktrees"))
+        Some(worktrees.clone())
     );
+    let generated = host
+        .trial()
+        .with("opencode")
+        .generate()
+        .expect("a configuration");
+    let config = box_toml(&generated);
+    let tools = config["tool"].as_table().expect("the tools");
+    assert!(!tools.is_empty(), "{config}");
+    let worktrees = worktrees.display().to_string();
+    for (name, tool) in tools {
+        for list in ["read", "write"] {
+            assert!(
+                string_list(tool["filesystem"].get(list)).contains(&worktrees),
+                "[tool.{name}] {list}: {}",
+                tool["filesystem"]
+            );
+        }
+    }
 }
 
 /// **With no model of yours, the box's OpenCode takes a model of the profile's provider**, and for

@@ -14826,6 +14826,65 @@ fn cache_references_belong_to_a_tool_and_do_not_create_workspace_state() {
     assert!(!cache.exists());
 }
 
+/// **Each tool reaches the agent's worktrees folder as it reaches the project**, so Box Core starts
+/// a program in a worktree there and not in the project; a run creates the folder.
+#[test]
+fn each_tool_reaches_the_agents_worktrees_as_it_reaches_the_project() {
+    let scene = Scene::new();
+    scene.share(
+        "rt",
+        "kind = \"tool\"\n[inputs.rt.path]\ntype = \"program\"\nprogram = \"rt\"\n\
+         search = [{ env = \"PATH\" }]\n[run]\ncommand = [\"${{ inputs.rt.path }}\"]",
+    );
+    let text = |access: &str, worktrees: &str| {
+        format!(
+            "packs = [\"@box/rt\"]\n{AGENT}\n[storage]\ndirectories = ['home']\n\
+             worktrees = {worktrees}\n[project]\naccess = '{access}'\n"
+        )
+    };
+    for (access, read, write) in [
+        ("write", true, true),
+        ("read", true, false),
+        ("none", false, false),
+    ] {
+        let resolved = detected(&scene, &text(access, "'home/worktrees'")).expect("a profile");
+        let worktrees = resolved.storage.root.join("agent/home/worktrees");
+        assert_eq!(
+            resolved.storage.worktrees.as_ref(),
+            Some(&worktrees),
+            "{access}"
+        );
+        let named = worktrees.display().to_string();
+        let tool = &resolved.tool["rt"].filesystem;
+        assert_eq!(
+            tool.read.contains(&named),
+            read,
+            "{access}: {:?}",
+            tool.read
+        );
+        assert_eq!(
+            tool.write.contains(&named),
+            write,
+            "{access}: {:?}",
+            tool.write
+        );
+        if access == "write" {
+            crate::run::prepare_storage(&resolved.storage, &scene.home()).expect("storage");
+            assert!(worktrees.is_dir(), "the run creates the worktrees folder");
+        }
+    }
+    for worktrees in ["'home'", "'data/worktrees'", "'home/../x'", "'/tmp/x'", "1"] {
+        let refused = match detected(&scene, &text("write", worktrees)) {
+            Err(Error::Profile { reason, .. }) => reason,
+            other => panic!("{worktrees}: a refusal, not {other:?}"),
+        };
+        assert!(
+            refused.contains("`[storage] worktrees` is a folder below"),
+            "{worktrees}: {refused}"
+        );
+    }
+}
+
 #[test]
 fn a_tools_storage_lies_outside_the_workspace_and_the_agent_gets_no_grant_to_it() {
     let scene = Scene::new();

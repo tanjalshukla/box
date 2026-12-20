@@ -104,6 +104,10 @@ direct-commands = [
 # the four XDG folders; even `--version` creates them.
 [storage]
 directories = ["home", "config", "data", "cache", "state", "tmp"]
+# The folder that `worktree.directory` below names. Each tool reaches it as it reaches the
+# project; otherwise box runs a program that the Shell starts in a worktree in the project, so
+# `git commit` there lands on the project's branch.
+worktrees = "home/worktrees"
 
 [env]
 XDG_CONFIG_HOME = "${{ storage.config }}"
