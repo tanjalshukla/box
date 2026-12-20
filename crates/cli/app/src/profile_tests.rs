@@ -12825,8 +12825,8 @@ fn an_mcp_servers_row_is_checked_where_it_is_written() {
         (
             "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\nshape = \"json\"",
             "`mcp-servers[0]` holds the unknown key `shape`; a row holds `file`, `format`, `kind`, \
-             `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, `target`, \
-             `target-key`, and `when`",
+             `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, \
+             `target`, `target-key`, and `when`",
         ),
         (
             "file = \"/a.json\"\nformat = \"json\"",
@@ -12923,11 +12923,19 @@ fn an_mcp_servers_row_is_checked_where_it_is_written() {
         ),
         (
             "file = \"/a.json\"\nkey = [\"s\"]",
-            "`mcp-servers[0]` needs `kind`, \"json\" or \"toml\"",
+            "`mcp-servers[0]` needs `kind`, \"json\", \"jsonc\", or \"toml\"",
         ),
         (
             "file = \"/a.json\"\nkind = \"yaml\"\nkey = [\"s\"]",
-            "`mcp-servers[0] kind = \"yaml\"` is not \"json\" or \"toml\"",
+            "`mcp-servers[0] kind = \"yaml\"` is not \"json\", \"jsonc\", or \"toml\"",
+        ),
+        (
+            "file = \"/a.json\"\nkind = \"json\"\nkey = [\"s\"]\ncommand-list = \"yes\"",
+            "`mcp-servers[0] command-list` is not true or false",
+        ),
+        (
+            "file = \"/a.json\"\nformat = \"opencode\"\ncommand-list = true",
+            "`mcp-servers[0]` sets `command-list`, which `format = \"opencode\"` sets itself",
         ),
         (
             "file = \"/a.json\"\nkind = 1\nkey = [\"s\"]",

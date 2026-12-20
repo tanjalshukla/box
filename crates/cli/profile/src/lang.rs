@@ -3910,11 +3910,12 @@ const FORMAT_SETS: &[&str] = &[
     "env-var-locations",
     "env-var-syntax",
     "command-prefix",
+    "command-list",
     "target-key",
 ];
 
 /// One `[[mcp-servers]]` row: its `file`, its `format`, or its `kind`, `key` list,
-/// `env-var-locations`, and `env-var-syntax`, and its `target` and `when`.
+/// `env-var-locations`, `env-var-syntax`, and `command-list`, and its `target` and `when`.
 fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
     let row = row
         .as_table()
@@ -3929,6 +3930,7 @@ fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
                 | "env-var-locations"
                 | "env-var-syntax"
                 | "command-prefix"
+                | "command-list"
                 | "when"
                 | "target"
                 | "target-key"
@@ -3936,8 +3938,8 @@ fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
     }) {
         return Err(format!(
             "`{at}` holds the unknown key `{key}`; a row holds `file`, `format`, `kind`, `key`, \
-             `env-var-locations`, `env-var-syntax`, `command-prefix`, `target`, `target-key`, \
-             and `when`"
+             `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, `target`, \
+             `target-key`, and `when`"
         ));
     }
     if let Some(name) = string_field(row, "format", at)? {
@@ -4045,9 +4047,20 @@ fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
     }
     let file = string_field(row, "file", at)?.ok_or_else(|| format!("`{at}` needs `file`"))?;
     let kind = string_field(row, "kind", at)?
-        .ok_or_else(|| format!("`{at}` needs `kind`, \"json\" or \"toml\""))?;
-    let kind = mcp::Format::named(&kind)
-        .ok_or_else(|| format!("`{at} kind = {kind:?}` is not \"json\" or \"toml\""))?;
+        .ok_or_else(|| format!("`{at}` needs `kind`, \"json\", \"jsonc\", or \"toml\""))?;
+    let jsonc = kind == "jsonc";
+    let kind = if jsonc {
+        mcp::Format::Json
+    } else {
+        mcp::Format::named(&kind).ok_or_else(|| {
+            format!("`{at} kind = {kind:?}` is not \"json\", \"jsonc\", or \"toml\"")
+        })?
+    };
+    let command_list = match row.get("command-list") {
+        None => false,
+        Some(toml::Value::Boolean(value)) => *value,
+        Some(_) => return Err(format!("`{at} command-list` is not true or false")),
+    };
     let keys = match row.get("key") {
         Some(toml::Value::Array(items)) if !items.is_empty() => items
             .iter()
@@ -4093,7 +4106,10 @@ fn mcp_row<'a>(row: &'a toml::Value, at: &str) -> Result<McpRow<'a>, String> {
         target,
         file,
         kind,
-        reader: mcp::Reader::Generic,
+        reader: mcp::Reader::Generic(mcp::Shape {
+            jsonc,
+            command_list,
+        }),
         keys,
         env_var_locations,
         env_var_syntax,

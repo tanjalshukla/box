@@ -677,12 +677,20 @@ impl Servers {
     }
 }
 
-/// How a source file is read: by its row's `kind`, `key`, and roles, or in the format of one
-/// harness, which the row names in `format`.
+/// How the generic reader reads a harness's file and servers, as its row describes them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Shape {
+    /// The file is JSON with comments and trailing commas: `kind = "jsonc"`.
+    pub(crate) jsonc: bool,
+    /// A server's `command` holds its program and then its arguments: `command-list = true`.
+    pub(crate) command_list: bool,
+}
+
+/// How a source file is read: by its row's `kind`, `key`, roles, and shape, or in the format of
+/// one harness, which the row names in `format`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Reader {
-    #[default]
-    Generic,
+    Generic(Shape),
     /// OpenCode's `opencode.json` and `opencode.jsonc`, in both of its shapes.
     OpenCode,
 }
@@ -702,7 +710,7 @@ impl Reader {
     /// The keys of the agent's copy that hold the servers.
     pub(crate) fn target_key(self) -> Vec<String> {
         match self {
-            Self::Generic => Vec::new(),
+            Self::Generic(_) => Vec::new(),
             Self::OpenCode => crate::mcp_opencode::TARGET_KEY.map(String::from).to_vec(),
         }
     }
@@ -710,7 +718,7 @@ impl Reader {
     /// What each field of a server holds, as the generic reader names the fields.
     pub(crate) fn roles(self) -> BTreeMap<String, Role> {
         match self {
-            Self::Generic => BTreeMap::new(),
+            Self::Generic(_) => BTreeMap::new(),
             Self::OpenCode => [
                 ("command", Role::References),
                 ("args", Role::References),
@@ -726,7 +734,7 @@ impl Reader {
     /// How the harness writes a variable in a string.
     pub(crate) fn syntax(self) -> Option<Syntax> {
         match self {
-            Self::Generic => None,
+            Self::Generic(_) => None,
             Self::OpenCode => Some(
                 Syntax::new(&[crate::mcp_opencode::VARIABLE.to_string()], None)
                     .expect("OpenCode's variable holds NAME once"),
@@ -737,8 +745,8 @@ impl Reader {
     /// The parsed `text` of a file in the format `kind`.
     fn parse(self, kind: Format, text: &str) -> Result<Value, String> {
         match self {
-            Self::Generic => kind.parse(text),
-            Self::OpenCode => crate::jsonc::to_json(text)
+            Self::Generic(shape) if !shape.jsonc => kind.parse(text),
+            Self::Generic(_) | Self::OpenCode => crate::jsonc::to_json(text)
                 .and_then(|json| serde_json::from_str(&json).map_err(|error| error.to_string()))
                 .map_err(|error| format!("not JSONC: {error}")),
         }
@@ -747,7 +755,8 @@ impl Reader {
     /// The fields of `server` as the generic reader reads them.
     fn generic(self, server: &Value) -> Value {
         match self {
-            Self::Generic => server.clone(),
+            Self::Generic(shape) if shape.command_list => split_command(server),
+            Self::Generic(_) => server.clone(),
             Self::OpenCode => crate::mcp_opencode::generic(server),
         }
     }
@@ -756,7 +765,11 @@ impl Reader {
     /// does not.
     fn unread(self, server: &Value) -> Option<String> {
         match self {
-            Self::Generic => None,
+            Self::Generic(shape) => (shape.command_list
+                && server
+                    .get("command")
+                    .is_some_and(|command| command_words(command).is_none()))
+            .then(|| "`command` is not a list of its program and arguments".to_string()),
             Self::OpenCode => crate::mcp_opencode::unread(server),
         }
     }
@@ -764,7 +777,7 @@ impl Reader {
     /// Each value of a declared `server` that the agent's copy leaves out, with the reason.
     fn withheld(self, server: &Value) -> Vec<(String, String)> {
         match self {
-            Self::Generic => Vec::new(),
+            Self::Generic(_) => Vec::new(),
             Self::OpenCode => crate::mcp_opencode::withheld(server),
         }
     }
@@ -772,13 +785,19 @@ impl Reader {
     /// Whether the agent's copy of a server that `box` skips keeps the values its source writes in
     /// its environment.
     fn copies_written_env(self) -> bool {
-        self == Self::Generic
+        matches!(self, Self::Generic(_))
     }
 
     /// The agent's copy of `server`, from `generic`, its fields after the import's edits.
     fn copy(self, server: &Value, generic: Value) -> Value {
         match self {
-            Self::Generic => generic,
+            Self::Generic(shape)
+                if shape.command_list
+                    && server.get("command").and_then(command_words).is_some() =>
+            {
+                join_command(generic)
+            }
+            Self::Generic(_) => generic,
             Self::OpenCode => crate::mcp_opencode::copy(server, &generic),
         }
     }
@@ -788,7 +807,7 @@ impl Reader {
     fn servers(self, document: &Value, path: &[String]) -> Result<Vec<(String, Value)>, String> {
         match self {
             Self::OpenCode => crate::mcp_opencode::servers(document),
-            Self::Generic => {
+            Self::Generic(_) => {
                 let mut value = document;
                 for key in path {
                     match value.get(key) {
@@ -812,6 +831,52 @@ impl Reader {
             }
         }
     }
+}
+
+/// The program and arguments in a `command` list, or `None` when it is not a nonempty list of
+/// strings.
+fn command_words(command: &Value) -> Option<(&Value, &[Value])> {
+    command
+        .as_array()
+        .filter(|words| words.iter().all(Value::is_string))
+        .and_then(|words| words.split_first())
+}
+
+/// `server` with its `command` list as `command` and `args`, as the generic reader reads them; a
+/// harness that writes one list reads no `args` of its own.
+fn split_command(server: &Value) -> Value {
+    let Some(mut fields) = server.as_object().cloned() else {
+        return server.clone();
+    };
+    if let Some((program, args)) = fields.get("command").and_then(command_words) {
+        let (program, args) = (program.clone(), args.to_vec());
+        fields.insert("command".into(), program);
+        if args.is_empty() {
+            fields.remove("args");
+        } else {
+            fields.insert("args".into(), Value::Array(args));
+        }
+    }
+    Value::Object(fields)
+}
+
+/// The agent's copy of a server that its harness wrote with one `command` list: `generic`'s
+/// `command` and `args` as that list.
+fn join_command(generic: Value) -> Value {
+    let Value::Object(mut fields) = generic else {
+        return generic;
+    };
+    if let Some(program @ Value::String(_)) = fields.get("command").cloned() {
+        let args = match fields.remove("args") {
+            Some(Value::Array(args)) => args,
+            _ => Vec::new(),
+        };
+        fields.insert(
+            "command".into(),
+            Value::Array(std::iter::once(program).chain(args).collect()),
+        );
+    }
+    Value::Object(fields)
 }
 
 /// The text format of a source file, as its row's `kind` names it.
@@ -3376,7 +3441,7 @@ mod tests {
             } else {
                 Format::Json
             },
-            reader: Reader::Generic,
+            reader: Reader::Generic(Shape::default()),
             key: key.iter().map(|key| key.to_string()).collect(),
             env_var_locations: BTreeMap::new(),
             env_var_syntax: None,
@@ -8341,6 +8406,89 @@ mod tests {
             ]
         );
         assert!(servers.dropped_lines(&host.home()).is_empty());
+    }
+
+    // --- the generic reader's shapes ---
+
+    #[test]
+    fn a_jsonc_row_reads_a_file_with_comments_and_trailing_commas() {
+        let host = Host::new();
+        host.program("bin/tool", "/bin/sh");
+        let file = host.file(
+            ".config/agent/settings.jsonc",
+            "{\n  // a comment\n  \"servers\": {\"tool\": {\"command\": \"tool\",},},\n}",
+        );
+        for (jsonc, declared) in [(false, Vec::<&str>::new()), (true, vec!["tool"])] {
+            let mut source = row(&file, &["servers"]);
+            source.reader = Reader::Generic(Shape {
+                jsonc,
+                ..Shape::default()
+            });
+            let mut mcp = toml::Table::new();
+            let servers = host.detect(&[source], &mut mcp);
+            assert_eq!(mcp.keys().map(String::as_str).collect::<Vec<_>>(), declared);
+            if !jsonc {
+                assert!(
+                    servers.unread_lines(&host.home())[0]
+                        .1
+                        .starts_with("it is not JSON"),
+                    "{:?}",
+                    servers.unread_lines(&host.home())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_list_row_reads_the_program_and_arguments_from_one_list_and_writes_one_back() {
+        let host = Host::new();
+        host.program("bin/tool", "/bin/sh");
+        let file = host.file(
+            ".config/agent/settings.json",
+            r#"{"servers": {
+                "listed": {"command": ["tool", "--listed"], "args": ["--ignored"]},
+                "bare": {"command": ["tool"]},
+                "written": {"command": "tool"}
+            }}"#,
+        );
+        let mut source = row(&file, &["servers"]);
+        source.reader = Reader::Generic(Shape {
+            command_list: true,
+            ..Shape::default()
+        });
+        source.target = Some(Target {
+            path: host
+                .home()
+                .join(".strands/box/storage/config/agent/settings.json"),
+            kind: Format::Json,
+            key: vec!["servers".to_string()],
+        });
+        let mut mcp = toml::Table::new();
+        let servers = host.detect(&[source], &mut mcp);
+        assert_eq!(
+            mcp.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["bare", "listed"]
+        );
+        assert_eq!(
+            mcp["listed"]["command"],
+            toml::Value::from(vec!["tool", "--listed"])
+        );
+        assert_eq!(mcp["bare"]["command"], toml::Value::from(vec!["tool"]));
+        assert_eq!(
+            reasons(&servers),
+            [(
+                "written",
+                "`command` is not a list of its program and arguments"
+            )]
+        );
+        assert_eq!(
+            copied(&servers),
+            serde_json::json!({
+                "bare": {"command": ["tool"]},
+                "listed": {"command": ["tool", "--listed"]},
+                "written": {"command": "tool"},
+            })
+        );
     }
 
     // --- the OpenCode format ---

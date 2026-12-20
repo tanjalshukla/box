@@ -1491,8 +1491,11 @@ them when it merges the file:
   `NAME:-default` reference uses its literal fallback only when `NAME` is unset. A
   `variable-names` entry with a `source` other than `null` or `"local"`, or an unknown field, is
   refused, and an unset name is omitted before the value checks.
+- Without `format`, `mcp::Shape` holds what the row says of the harness's shape: `kind = "jsonc"`
+  parses with `jsonc::to_json`, and `command-list` splits a server's `command` list into the
+  `command` and `args` that the generic checks read and joins them again in the agent's copy.
 - `format` names a harness whose own format `mcp::Reader` reads, so the row writes no `kind`, `key`,
-  `env-var-locations`, `env-var-syntax`, `command-prefix`, or `target-key`; one of them, or an
+  `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, or `target-key`; one of them, or an
   unknown format, stops the load. `opencode` parses JSONC with `jsonc::to_json`, reads both of
   OpenCode's shapes as `ConfigNormalize.normalizeMcp` merges them (`mcp_opencode::servers`), gives
   the generic checks the fields they read, and writes the agent's copy in the current shape without

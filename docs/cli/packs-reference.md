@@ -287,12 +287,13 @@ when = { variable = "inputs.claude.import-mcp", equals = "true" }   # only when 
 | Key | What it does |
 | --- | --- |
 | `file` | Required. The file that holds the servers. It is a [path](profiles-reference.md#paths), and its name does not matter. |
-| `format` | A harness whose own format `box` reads, in place of `kind`, `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, and `target-key`. `"opencode"` reads `opencode.json` and `opencode.jsonc`, comments and trailing commas included, in both of OpenCode's shapes, `mcp.<name>` and `mcp.servers.<name>`, as OpenCode 2.6 reads them, and writes the servers into `target` under `mcp` > `servers`. Its variables are `{env:NAME}`. |
-| `kind` | Required without `format`. `"json"` or `"toml"`. |
+| `format` | A harness whose own format `box` reads, in place of `kind`, `key`, `env-var-locations`, `env-var-syntax`, `command-prefix`, `command-list`, and `target-key`. `"opencode"` reads `opencode.json` and `opencode.jsonc`, comments and trailing commas included, in both of OpenCode's shapes, `mcp.<name>` and `mcp.servers.<name>`, as OpenCode 2.6 reads them, and writes the servers into `target` under `mcp` > `servers`. Its variables are `{env:NAME}`. |
+| `kind` | Required without `format`. `"json"`, `"jsonc"`, or `"toml"`. `"jsonc"` is JSON that can hold comments and trailing commas, such as OpenCode's `opencode.jsonc`. |
 | `key` | Required without `format`. The keys that lead to the table of servers, one for each level, such as `["mcp_servers"]`. A key can hold a placeholder. |
 | `env-var-locations` | Which server settings hold a variable, and how: each setting gets one of the roles below. `references` goes only on `command`, `args`, or `env`. |
 | `env-var-syntax` | How the agent writes a variable, with `NAME` where the name goes, such as `"${NAME}"`, or a list of forms, such as `["${NAME}", "$NAME"]`. A form like `$NAME`, with nothing after the name, takes no `:-default`. Required by `header-references` and `references`. With it, `box` also reads a key in the URL's query, such as `?api_key=${NAME}`. |
 | `command-prefix` | The text that starts a setting the agent runs as a command, such as `"!"`. `box` declares no server with such a setting. Needs `env-var-syntax`. |
+| `command-list` | `true` when a server's `command` holds its program and then its arguments in one list, such as `["npx", "-y", "server"]`, and the agent reads no `args`. `box` writes the agent's copy the same way, and declares no server whose `command` is not such a list. |
 | `target` | A file below a storage directory, such as `config/.claude.json`. Without it, the row declares servers but writes nothing into the agent's settings. |
 | `target-key` | Required with `target`, without `format`. The key in `target` that holds the servers: a top-level key, such as `mcpServers`, or a list of keys, one for each level, such as `["projects", "${{ workspace }}", "mcpServers"]`. |
 | `when` | Read the file only when the condition holds, as in [`when`](profiles-reference.md#when). When it does not hold, the row adds nothing and leaves the stored file alone. |
