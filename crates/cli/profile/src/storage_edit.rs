@@ -21,6 +21,8 @@ pub struct Setting {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Edit {
     pub kind: Format,
+    /// The host file may hold comments and trailing commas, which `box` drops before it reads it.
+    pub jsonc: bool,
     /// The paths that reach storage, or `None` to keep the whole file.
     pub keep: Option<Vec<KeyPath>>,
     pub set: Vec<Setting>,
@@ -74,13 +76,24 @@ impl Edit {
 
     /// The text of the first copy of `host`: the `keep` paths, then each `set` row.
     pub(crate) fn first_copy(&self, host: &str) -> Result<(String, Kept), Failure> {
-        let mut document = Document::parse(self.kind, host)?;
+        let mut document = self.host(host)?;
         let kept = match &self.keep {
             Some(keep) => document.keep(keep),
             None => Kept::default(),
         };
         document.set(&self.set)?;
         Ok((document.text(), kept))
+    }
+
+    /// The host file `host`, read as its row's `kind` names: a `jsonc` file without its comments and
+    /// trailing commas.
+    fn host(&self, host: &str) -> Result<Document, Failure> {
+        if !self.jsonc {
+            return Document::parse(self.kind, host);
+        }
+        let json = crate::jsonc::to_json(host)
+            .map_err(|error| Failure::Parse(format!("not JSONC: {error}")))?;
+        Document::parse(self.kind, &json)
     }
 
     /// `copy` with each `keep` value of `host` that it lacks, and the paths added, or `None` when
@@ -95,7 +108,7 @@ impl Edit {
         let Some(keep) = &self.keep else {
             return Ok(None);
         };
-        let mut host = Document::parse(self.kind, host)?;
+        let mut host = self.host(host)?;
         host.keep(keep);
         let mut added = Vec::new();
         for path in keep {
@@ -118,7 +131,7 @@ impl Edit {
         last: Option<&Values>,
     ) -> Result<Followed, Failure> {
         let mut copied = Document::parse(self.kind, copy)?;
-        let host = Document::parse(self.kind, host)?;
+        let host = self.host(host)?;
         let mut followed = Followed::default();
         let Some(keep) = &self.keep else {
             return Ok(followed);
@@ -696,6 +709,7 @@ mod tests {
     fn edit(kind: Format, keep: Option<&[&[&str]]>, set: &[(&[&str], &str)]) -> Edit {
         Edit {
             kind,
+            jsonc: false,
             keep: keep.map(|keep| keep.iter().map(|keys| path(keys)).collect()),
             set: set
                 .iter()
@@ -868,6 +882,7 @@ mod tests {
     fn typed(kind: Format, set: &[(&[&str], toml::Value)]) -> Edit {
         Edit {
             kind,
+            jsonc: false,
             keep: None,
             set: set
                 .iter()

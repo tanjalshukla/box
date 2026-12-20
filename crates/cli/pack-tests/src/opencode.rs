@@ -474,6 +474,36 @@ fn an_opencode_setting_you_change_reaches_the_box_on_the_next_run() {
     }
 }
 
+/// **Your OpenCode settings reach the box with no option**, read as OpenCode reads them: with
+/// comments and trailing commas.
+#[test]
+fn an_opencode_box_takes_your_settings_files_as_opencode_reads_them() {
+    let host = opencode_host();
+    created(&host, &[]);
+    let opencode = host.home().join(".config/opencode");
+    write(
+        &opencode.join("opencode.json"),
+        "// mine\n{\"model\": \"amazon-bedrock/us.anthropic.claude-opus-5-5\", /* a note */}\n",
+    );
+    write(
+        &opencode.join("cli.json"),
+        "{\"theme\": \"night\", // dark\n}\n",
+    );
+    host.launcher()
+        .prepare("opencode", &host.project(), None)
+        .expect("a launch");
+    let config =
+        storage_root(&host.home().join(".strands/box"), "opencode").join("agent/config/opencode");
+    assert_eq!(
+        configured(&config, "model").as_deref(),
+        Some("amazon-bedrock/us.anthropic.claude-opus-5-5")
+    );
+    assert_eq!(
+        json(&config.join("cli.json"))["theme"].as_str(),
+        Some("night")
+    );
+}
+
 /// The value of `key` that OpenCode takes from the box's configuration folder `config`: it reads
 /// opencode.json, then opencode.jsonc, and a later file's value wins.
 fn configured(config: &Path, key: &str) -> Option<String> {

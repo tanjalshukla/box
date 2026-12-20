@@ -6143,7 +6143,7 @@ impl<S: Sources> Resolver<'_, S> {
             || row
                 .get("fill")
                 .is_some_and(|fill| fill != &toml::Value::Boolean(false));
-        let kind = match (kind, edits) {
+        let (kind, jsonc) = match (kind, edits) {
             (None, false) => return Ok(None),
             (Some(_), false) => {
                 return Err(format!(
@@ -6152,11 +6152,15 @@ impl<S: Sources> Resolver<'_, S> {
             }
             (None, true) => {
                 return Err(format!(
-                    "`{at}` needs `kind`, \"json\" or \"toml\", for `keep` and `set`"
+                    "`{at}` needs `kind`, \"json\", \"jsonc\", or \"toml\", for `keep` and `set`"
                 ));
             }
+            (Some(kind), true) if kind == "jsonc" => (mcp::Format::Json, true),
             (Some(kind), true) => mcp::Format::named(&kind)
-                .ok_or_else(|| format!("`{at} kind = {kind:?}` is not \"json\" or \"toml\""))?,
+                .map(|kind| (kind, false))
+                .ok_or_else(|| {
+                    format!("`{at} kind = {kind:?}` is not \"json\", \"jsonc\", or \"toml\"")
+                })?,
         };
         let keep = match row.get("keep") {
             None => None,
@@ -6249,6 +6253,7 @@ impl<S: Sources> Resolver<'_, S> {
         }
         Ok(Some(Edit {
             kind,
+            jsonc,
             keep,
             set,
             fill,

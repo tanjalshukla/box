@@ -44,12 +44,10 @@ If it points where the agent can write, the agent's code runs with the server's 
 Remote servers' hosts become reachable.
 The agent's copy keeps no value your file writes in environment or headers; write a key as {env:NAME}."""
 
-# Off by default: box reads a kept file as strict JSON, and OpenCode's own files may hold comments,
-# which stop the run.
 [inputs.opencode.import-settings]
 description = "Bring your model, agents, commands, permission rules, and interface settings from your OpenCode configuration into the box."
 type = "bool"
-default = false
+default = true
 
 [inputs.opencode.import-skills]
 description = "Copy your OpenCode, Claude Code, and ~/.agents skills into the box."
@@ -425,7 +423,7 @@ when = { variable = "inputs.opencode.import-skills", equals = "true" }
 [[storage.files]]
 source = "${{ inputs.opencode.config }}/opencode.json"
 target = "config/opencode/opencode.jsonc"
-kind = "json"
+kind = "jsonc"
 optional = true
 sync = true
 when = { variable = "inputs.opencode.import-settings", equals = "true" }
@@ -449,7 +447,7 @@ keep = [
 [[storage.files]]
 source = "${{ inputs.opencode.config }}/cli.json"
 target = "config/opencode/cli.json"
-kind = "json"
+kind = "jsonc"
 optional = true
 sync = true
 when = { variable = "inputs.opencode.import-settings", equals = "true" }
