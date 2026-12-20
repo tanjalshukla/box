@@ -193,8 +193,6 @@ fn an_opencode_box_gets_only_the_listed_host_variables_that_the_shell_sets() {
     assert_eq!(env(true, Some("false")), baseline);
 }
 
-/// **OpenCode's worktrees go in the agent's home**, where the box's Shell starts commands, and not
-/// in OpenCode's data folder, where it starts none.
 /// **An OpenCode box reads an organization's managed settings folder as on the host**: the folder,
 /// each settings file that a link deploys from elsewhere, and on macOS plutil, which OpenCode runs
 /// to read the managed preferences.
@@ -283,6 +281,8 @@ fn a_launcher_script_as_opencode_is_a_step_that_names_its_input() {
     assert!(text.contains("set `opencode.path`"), "{text}");
 }
 
+/// **OpenCode's worktrees go in the agent's home**, where the box's Shell starts commands, and not
+/// in OpenCode's data folder, where it starts none.
 #[test]
 fn an_opencode_run_keeps_its_worktrees_in_the_agents_home() {
     let host = opencode_host();
