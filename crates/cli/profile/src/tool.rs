@@ -68,6 +68,16 @@ pub struct Tools {
     pub(crate) hidden: Vec<String>,
 }
 
+/// The folders that `tool.<name>.root` names, by tool.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Roots {
+    /// The folder of each tool that the host has.
+    pub(crate) found: BTreeMap<String, PathBuf>,
+    /// The label of each tool that `prepare` skips, and what a value that names its folder tells
+    /// the operator.
+    pub(crate) lacking: BTreeMap<String, (String, String)>,
+}
+
 /// A tool table's `program`, as written.
 struct Declared {
     installation: Vec<crate::install_layout::Layout>,
@@ -91,9 +101,9 @@ pub(crate) fn prepare(
     sources: &mut impl Sources,
     writable: &Writable<'_>,
     os: &str,
-) -> Result<(Tools, BTreeMap<String, PathBuf>), String> {
+) -> Result<(Tools, Roots), String> {
     let Some(toml::Value::Table(tables)) = table.get("tool") else {
-        return Ok((Tools::default(), BTreeMap::new()));
+        return Ok((Tools::default(), Roots::default()));
     };
     let mut declared = Vec::new();
     for (name, entry) in tables {
@@ -102,8 +112,9 @@ pub(crate) fn prepare(
         }
     }
     let mut tools = Tools::default();
+    let mut roots = Roots::default();
     let mut kept: Vec<(Declared, Found, Option<Interpreter>)> = Vec::new();
-    let mut skipped: Vec<(String, String)> = Vec::new();
+    let mut skipped: Vec<(String, String, Option<String>)> = Vec::new();
     for tool in declared {
         match locate(&tool, sources, writable, os) {
             Ok((found, interpreter, absent)) => {
@@ -112,13 +123,26 @@ pub(crate) fn prepare(
                     .extend(absent.into_iter().map(|helper| (tool.name.clone(), helper)));
                 kept.push((tool, found, interpreter));
             }
-            Err(why) => skipped.push((tool.name.clone(), why)),
+            Err(why) => {
+                let install = sources
+                    .search(&tool.program)
+                    .is_none()
+                    .then_some(tool.program);
+                skipped.push((tool.name, why, install));
+            }
         }
     }
-    for (name, why) in &skipped {
-        tools.skipped.push((label(name, packs), why.clone()));
+    for (name, why, install) in &skipped {
+        skip(
+            &mut tools,
+            &mut roots,
+            name,
+            label(name, packs),
+            why.clone(),
+            install.as_deref(),
+        );
     }
-    let skipped_names: Vec<String> = skipped.into_iter().map(|(name, _)| name).collect();
+    let skipped_names: Vec<String> = skipped.into_iter().map(|(name, _, _)| name).collect();
     let identities: Vec<(String, String, PathBuf)> = kept
         .iter()
         .map(|(tool, found, _)| {
@@ -172,7 +196,14 @@ pub(crate) fn prepare(
                 survivors.push((tool, found));
             }
             Err(why) => {
-                tools.skipped.push((label(&tool.name, packs), why));
+                skip(
+                    &mut tools,
+                    &mut roots,
+                    &tool.name,
+                    label(&tool.name, packs),
+                    why,
+                    None,
+                );
                 gone.push(tool.name.clone());
             }
         }
@@ -185,10 +216,14 @@ pub(crate) fn prepare(
     }) {
         let (tool, found) = survivors.remove(index);
         let interpreter = found.interpreter.unwrap_or_default();
-        tools.skipped.push((
+        skip(
+            &mut tools,
+            &mut roots,
+            &tool.name,
             label(&tool.name, packs),
             format!("it runs {interpreter}, and {interpreter} was skipped"),
-        ));
+            None,
+        );
         gone.push(tool.name);
     }
     let Some(toml::Value::Table(tables)) = table.get_mut("tool") else {
@@ -197,7 +232,6 @@ pub(crate) fn prepare(
     for name in &gone {
         tables.remove(name);
     }
-    let mut roots = BTreeMap::new();
     for (tool, found) in survivors {
         let entry = tables
             .get_mut(&tool.name)
@@ -211,7 +245,7 @@ pub(crate) fn prepare(
         )]);
         lang::escape_all(&mut command);
         entry.insert("command".into(), command);
-        roots.insert(tool.name.clone(), root(&found.identity));
+        roots.found.insert(tool.name.clone(), root(&found.identity));
         tools.found.push(found);
     }
     let missing: Vec<String> = gone.iter().map(|name| format!("tool.{name}")).collect();
@@ -223,6 +257,26 @@ pub(crate) fn prepare(
     }
     tools.hidden = hidden.iter().cloned().collect();
     Ok((tools, roots))
+}
+
+/// Leave the tool table `name` out of the run, say why, and name the program to install when
+/// `PATH` lacks it.
+fn skip(
+    tools: &mut Tools,
+    roots: &mut Roots,
+    name: &str,
+    label: String,
+    why: String,
+    install: Option<&str>,
+) {
+    let mut step = format!("{why}, so box skips that tool.");
+    if let Some(program) = install {
+        step.push_str(&format!(" Install {program}."));
+    }
+    roots
+        .lacking
+        .insert(name.to_string(), (label.clone(), step));
+    tools.skipped.push((label, why));
 }
 
 /// Give `process` the resolved table of each tool that `found`'s tool pack extends: @box/go extends

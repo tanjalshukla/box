@@ -138,8 +138,10 @@ OPENCODE_DISABLE_PROJECT_CONFIG = { from = "env:OPENCODE_DISABLE_PROJECT_CONFIG"
 OPENCODE_DISABLE_FREE_MODELS = { from = "env:OPENCODE_DISABLE_FREE_MODELS", when = { variable = "inputs.opencode.import-env", equals = "true" } }
 OPENCODE_LOG_LEVEL = { from = "env:OPENCODE_LOG_LEVEL", when = { variable = "inputs.opencode.import-env", equals = "true" } }
 
-# OpenCode's grep and glob tools start rg themselves, found on PATH, else downloaded into
-# cache/opencode/bin, which the box neither extracts (no tar) nor runs (a writable folder).
+# OpenCode's grep and glob tools start rg themselves, found on PATH. Without one, OpenCode 2.6.4
+# copies the rg that its program file carries into cache/opencode/bin/ripgrep, which the box does
+# not run (a writable folder), so each search fails. So the agent needs the host's rg: on a host
+# without one, the PATH above stops the run and `box profile create` lists the step.
 # @box/rg makes rg a Shell tool only, so the agent needs its own exec of the host's rg.
 [filesystem]
 read = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]

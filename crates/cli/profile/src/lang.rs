@@ -4387,6 +4387,8 @@ struct Resolver<'a, S> {
     commanding: bool,
     command_head: bool,
     roots: BTreeMap<String, PathBuf>,
+    /// Each tool table that the host lacks, by name: its label, and what to tell the operator.
+    lacking: BTreeMap<String, (String, String)>,
     dropped: Vec<(String, String)>,
     globbing: bool,
     tool: Option<String>,
@@ -4427,7 +4429,7 @@ pub(crate) fn expand(
     sources: &mut impl Sources,
     inputs: &Inputs<'_>,
     credentials: Credentials,
-    roots: BTreeMap<String, PathBuf>,
+    roots: crate::tool::Roots,
 ) -> Result<Expanded, Unresolved> {
     let refused = |reason: String| Unresolved {
         reason,
@@ -4520,7 +4522,8 @@ pub(crate) fn expand(
         header_reach: None,
         commanding: false,
         command_head: false,
-        roots,
+        roots: roots.found,
+        lacking: roots.lacking,
         dropped: Vec::new(),
         globbing: false,
         tool: None,
@@ -6671,6 +6674,14 @@ impl<S: Sources> Resolver<'_, S> {
             ("inputs", input) if !input.is_empty() => self.input(input),
             ("tool", rest) if tool_root(rest).is_some() => {
                 let (tool, steps) = tool_root(rest).expect("a tool root");
+                if let Some((label, step)) = self.lacking.get(tool) {
+                    // As a program that is not installed: `box profile create` keeps the profile
+                    // and lists the step, and a run stops.
+                    self.absent = true;
+                    return Err(format!(
+                        "`tool.{tool}.root` names the folder of {label}{NOT_THERE}{step}"
+                    ));
+                }
                 let root = self.roots.get(tool).ok_or_else(|| {
                     format!("`tool.{tool}.root` names no `[tool.{tool}]` with a `program` that this host has")
                 })?;

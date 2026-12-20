@@ -1446,6 +1446,30 @@ fn a_tool_table_names_one_program_and_box_writes_its_command() {
     }
 }
 
+/// **A value that names the folder of a tool the host lacks is a host absence** that names the
+/// tool and why box skipped it, so `box profile create` keeps the profile, as for an OpenCode pack
+/// whose `PATH` names rg's folder on a Mac without rg.
+#[test]
+fn a_value_that_names_the_folder_of_a_skipped_tool_is_a_host_absence() {
+    let error = Scene::new()
+        .compile(
+            &profile(
+                "[agent]\ncommand = [\"/bin/x\"]\n[agent.env]\n\
+                 PATH = \"${{ tool.git.root }}:/usr/bin\"\n[tool.git]\nprogram = \"git\"",
+            ),
+            None,
+        )
+        .expect_err("no git");
+    let Error::NotOnHost { reason, .. } = &error else {
+        panic!("a host absence, which `box profile create` keeps, not {error:?}");
+    };
+    assert_eq!(
+        reason,
+        "`agent.env.PATH`: `tool.git.root` names the folder of git, which is not there. git is \
+         not on PATH, so box skips that tool. Install git."
+    );
+}
+
 #[test]
 fn a_toolchain_the_host_lacks_leaves_the_run_and_its_dependencies() {
     let scene = Scene::new();
