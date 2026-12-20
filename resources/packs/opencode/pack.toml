@@ -143,11 +143,35 @@ OPENCODE_LOG_LEVEL = { from = "env:OPENCODE_LOG_LEVEL", when = { variable = "inp
 # not run (a writable folder), so each search fails. So the agent needs the host's rg: on a host
 # without one, the PATH above stops the run and `box profile create` lists the step.
 # @box/rg makes rg a Shell tool only, so the agent needs its own exec of the host's rg.
+# Your organization's OpenCode settings, read as on your machine: the system configuration folder,
+# its two settings files by name so that a file deployed as a link is read where it points, and on
+# macOS the device's managed preferences, which OpenCode reads with plutil (core/src/config.ts,
+# core/src/config/discovery.ts; docs/design/cli/decisions.md#an-organizations-agent-policy-applies-in-the-box).
+# - A per-user managed preference on macOS does not reach the box: no placeholder names the user.
+# - The plutil grant applies on each Mac, with or without a managed preference.
 [filesystem]
-read = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
-# The guidance that the `instructions` entry below names.
-read_file = ["${{ pack }}/box.md"]
-exec = ["${{ inputs.opencode.path }}", "${{ tool.rg.root }}/rg", "${{ tool.git.root }}/git"]
+read = [
+    "${{ inputs.opencode.path }}",
+    "${{ tool.rg.root }}/rg",
+    "${{ tool.git.root }}/git",
+    { path = "/Library/Application Support/opencode", optional = true, when = "macos" },
+    { path = "/etc/opencode", optional = true, when = "linux" },
+]
+read_file = [
+    # The guidance that the `instructions` entry below names.
+    "${{ pack }}/box.md",
+    { path = "/Library/Managed Preferences/ai.opencode.managed.plist", optional = true, when = "macos" },
+    { path = "/Library/Application Support/opencode/opencode.json", optional = true, when = "macos" },
+    { path = "/Library/Application Support/opencode/opencode.jsonc", optional = true, when = "macos" },
+    { path = "/etc/opencode/opencode.json", optional = true, when = "linux" },
+    { path = "/etc/opencode/opencode.jsonc", optional = true, when = "linux" },
+]
+exec = [
+    "${{ inputs.opencode.path }}",
+    "${{ tool.rg.root }}/rg",
+    "${{ tool.git.root }}/git",
+    { path = "/usr/bin/plutil", optional = true, when = "macos" },
+]
 
 # The box's configuration folder holds two files. OpenCode reads opencode.json, then opencode.jsonc,
 # then a project's opencode.json, and a later file's value wins (core/src/config.ts). The pack's
