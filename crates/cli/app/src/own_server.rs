@@ -49,6 +49,11 @@ const NOT_READY: u8 = 3;
 /// The exit code when the server exited while its client ran.
 const SERVER_GONE: u8 = 4;
 
+/// The ports that `box run` gives an agent's own server: below the ports that macOS and Linux give
+/// outgoing connections by default, so that on macOS no connection takes the port before Box Core
+/// holds it.
+const OWN_PORTS: std::ops::RangeInclusive<u16> = 20000..=32767;
+
 // --- box run: the port and the wrapped command ---
 
 /// Give the agent its own server for one run: a loopback port that no program holds now, or the
@@ -100,20 +105,89 @@ pub(crate) fn give_the_agent_its_own_server(
     Ok(())
 }
 
-/// A port that nothing listens on now at `127.0.0.1` or `[::1]`, which Box Core's start check
-/// refuses on macOS when another program takes it first.
+/// A port of [`OWN_PORTS`] that no socket uses now on any address of this host: on macOS Box Core
+/// holds the port on every address beyond the loopback, and refuses the start when another socket
+/// uses it there.
 fn free_loopback_port() -> Result<u16, Error> {
+    use std::hash::{BuildHasher as _, Hasher as _};
     let picked = |source| io_error("pick a port on", Path::new("127.0.0.1"), source);
-    for _ in 0..20 {
-        let v4 = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).map_err(picked)?;
-        let port = v4.local_addr().map_err(picked)?.port();
-        match std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, port)) {
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
-            // No `::1` on this host, or the port is free there too.
-            _ => return Ok(port),
+    let span = u64::from(OWN_PORTS.end() - OWN_PORTS.start()) + 1;
+    for _ in 0..100 {
+        let draw = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        let port = OWN_PORTS.start() + u16::try_from(draw % span).expect("within the span");
+        if unused_on_every_address(port).map_err(picked)? {
+            return Ok(port);
         }
     }
     Err(picked(std::io::Error::from(std::io::ErrorKind::AddrInUse)))
+}
+
+/// Whether a TCP bind of `0.0.0.0:<port>`, then of `[::]:<port>`, works with no reuse option; each
+/// conflicts with every socket of its family on the port at any address, a connection that another
+/// program opened from the port included, so the two together cover every socket.
+fn unused_on_every_address(port: u16) -> std::io::Result<bool> {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+    use std::os::fd::{FromRawFd as _, OwnedFd};
+    for address in [
+        SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
+        SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+    ] {
+        let family = if address.is_ipv4() {
+            libc::AF_INET
+        } else {
+            libc::AF_INET6
+        };
+        // SAFETY: a new descriptor, owned at once and closed when this iteration ends.
+        let descriptor = unsafe { libc::socket(family, libc::SOCK_STREAM, 0) };
+        if descriptor < 0 {
+            let error = std::io::Error::last_os_error();
+            // No IPv6 on this host: no program can bind the port there either.
+            if address.is_ipv6() && error.raw_os_error() == Some(libc::EAFNOSUPPORT) {
+                continue;
+            }
+            return Err(error);
+        }
+        // SAFETY: `descriptor` is new and has no other owner.
+        let socket = unsafe { OwnedFd::from_raw_fd(descriptor) };
+        // SAFETY: `socket` is open for the call. A child must not keep the port bound.
+        if unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: each address is written in full before `bind` reads `length` bytes of it, and the
+        // socket is open for the call.
+        let bound = unsafe {
+            if address.is_ipv4() {
+                let mut raw: libc::sockaddr_in = std::mem::zeroed();
+                raw.sin_family = libc::AF_INET as libc::sa_family_t;
+                raw.sin_port = port.to_be();
+                libc::bind(
+                    socket.as_raw_fd(),
+                    (&raw const raw).cast(),
+                    std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+                )
+            } else {
+                let mut raw: libc::sockaddr_in6 = std::mem::zeroed();
+                raw.sin6_family = libc::AF_INET6 as libc::sa_family_t;
+                raw.sin6_port = port.to_be();
+                libc::bind(
+                    socket.as_raw_fd(),
+                    (&raw const raw).cast(),
+                    std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+                )
+            }
+        };
+        if bound != 0 {
+            let error = std::io::Error::last_os_error();
+            match error.raw_os_error() {
+                Some(libc::EADDRINUSE) => return Ok(false),
+                Some(libc::EADDRNOTAVAIL) if address.is_ipv6() => {}
+                _ => return Err(error),
+            }
+        }
+    }
+    Ok(true)
 }
 
 // --- in the agent's sandbox: the server, then the client ---

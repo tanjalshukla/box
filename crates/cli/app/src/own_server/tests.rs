@@ -41,6 +41,63 @@ fn the_launcher_reads_the_command_that_box_run_writes() {
     );
 }
 
+/// **A port that any socket uses is not free, whatever the address**: a listener's, a port that
+/// a connection was opened from, and the port of a closed connection that still waits in the
+/// kernel, each of which Box Core's holds on macOS conflict with.
+#[test]
+fn a_port_that_any_socket_uses_is_not_free() {
+    let listener =
+        std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).expect("a listener");
+    let server = listener.local_addr().expect("the listener's address");
+    assert!(
+        !unused_on_every_address(server.port()).expect("the check"),
+        "a listener's port"
+    );
+
+    let client = std::net::TcpStream::connect(server).expect("a connection");
+    let opened_from = client.local_addr().expect("the client's address").port();
+    assert!(
+        !unused_on_every_address(opened_from).expect("the check"),
+        "the port a connection was opened from"
+    );
+
+    let (accepted, _) = listener.accept().expect("the server accepts");
+    // The side that closes first keeps the port until the kernel's wait ends.
+    drop(client);
+    drop(accepted);
+    assert!(
+        !unused_on_every_address(opened_from).expect("the check"),
+        "the port of a closed connection"
+    );
+
+    match std::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)) {
+        Ok(v6) => assert!(
+            !unused_on_every_address(v6.local_addr().expect("its address").port())
+                .expect("the check"),
+            "a port used on IPv6 alone"
+        ),
+        Err(error) => println!("skipping the IPv6 case: no [::1] on this host: {error}"),
+    }
+}
+
+/// **`box run` gives an own server a port below the ones that connections take**, so that no
+/// connection takes it between the pick and Box Core's holds.
+#[test]
+fn an_own_servers_port_is_below_the_ports_that_connections_take() {
+    for _ in 0..20 {
+        let port = free_loopback_port().expect("a free port");
+        assert!(OWN_PORTS.contains(&port), "{port}");
+        let kernels = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .and_then(|listener| listener.local_addr())
+            .expect("a port the kernel picks")
+            .port();
+        assert!(
+            kernels > *OWN_PORTS.end(),
+            "the kernel gives connections ports above the own-server range: {kernels}"
+        );
+    }
+}
+
 /// **Only a JSON line whose key names exactly `127.0.0.1:<port>` starts the client.** A port that
 /// the run's port begins with, `localhost`, and `[::1]` are other listeners.
 #[test]
