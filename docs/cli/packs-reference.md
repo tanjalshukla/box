@@ -74,8 +74,9 @@ also runs on macOS.
 
 Some agents are a client of their own server: the agent's program runs a second time as a server
 on the loopback, and the agent calls it over HTTP. `[own-server]` tells `box` how. For each run,
-`box` picks a loopback port that no program holds, gives the agent that one port, and starts the
-server first. The agent starts once the server says it serves that port, and the two end together.
+`box` picks a port from 20000 to 32767 that no program uses on any address, gives the agent that
+one port, and starts the server first. The agent starts once the server says it serves that port,
+and the two end together.
 
 ```toml
 [own-server]
