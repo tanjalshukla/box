@@ -1,0 +1,38 @@
+name: "Probe: CLI engine suite, Linux ARM64"
+on:
+  push:
+    branches: [probe/cli-engine-linux-arm64]
+permissions:
+  contents: read
+jobs:
+  engine:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "1062", ref: 89fe9a669952cfd318293614d81018bf3a9f0419 }
+          - { name: "1062 base", ref: 966a221dc6e5b478b56d1ca5097c4c05a6f18f25 }
+          - { name: "1083", ref: 4621d1fa99823796eeec81daf076a29503403ce4 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Allow unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - run: uname -a && rustup toolchain install stable --profile minimal
+      - name: Build
+        run: >
+          cargo build --locked --all-features -p strands-box-cli -p strands-box -p strands-box-containment
+          --bin box --bin strands-box --bin strands-box-sock-alias --bin strands-box-contain-trampoline
+      - name: The project move check
+        run: cargo test --locked -p strands-box-cli --all-features --test engine -- --exact the_shell_cannot_write_the_project_configuration
+      - name: The whole engine suite, without the launcher tests
+        if: ${{ !cancelled() && matrix.name != '1062 base' }}
+        run: cargo test --locked -p strands-box-cli --all-features --test engine --no-fail-fast -- --skip downloads --skip separate_caches
