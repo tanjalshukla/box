@@ -1,5 +1,5 @@
 //! `box run` against a real engine.
-#![cfg(any(target_os = "macos", all(target_os = "linux", target_arch = "aarch64")))]
+#![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
