@@ -1,0 +1,17 @@
+name: "Probe: containment tests on macOS 15"
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers; uname -m; rustc --version || true
+      - run: cargo fetch --locked
+      - name: The home rule
+        run: cargo test -p strands-box-containment --all-features --locked --test contains_operator_home
+      - name: The whole package
+        if: always()
+        run: cargo test -p strands-box-containment --all-features --locked --no-fail-fast
