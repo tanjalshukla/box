@@ -11,7 +11,7 @@ jobs:
         pr:
           - number: 1045
             sha: cc03e1810dd51eebc266d28aa36898070e55dd73
-            unit: --lib run_mark
+            unit: run_mark an_agent_without_the_runs_mark a_program_that_starts_late a_failed_look_for_programs a_program_left_at_the_end the_note_on_outlived
             tests: --test run_mark_macos --test box_process_cleanup
         os: [macos-15, xcode-27]
     runs-on: ${{ matrix.os }}
@@ -31,7 +31,7 @@ jobs:
       - name: Build the programs that the tests start
         run: cargo build --locked $SELECT --bins
       - name: Unit tests
-        run: cargo test --locked $SELECT ${{ matrix.pr.unit }} -- --show-output
+        run: cargo test --locked $SELECT --lib --no-fail-fast -- --show-output ${{ matrix.pr.unit }}
       - name: Tests with real processes and boxes
         if: ${{ !cancelled() }}
         run: cargo test --locked $SELECT --no-fail-fast ${{ matrix.pr.tests }} -- --show-output
