@@ -9,11 +9,11 @@ jobs:
       fail-fast: false
       matrix:
         pr:
-          - number: 1044
-            sha: e691854edf996e70a64a6c40df492aa06d5a0a42
-            unit: --lib own_ports
-            tests: --test macos_own_ports
-        os: [macos-15]
+          - number: 1045
+            sha: cc03e1810dd51eebc266d28aa36898070e55dd73
+            unit: --lib run_mark
+            tests: --test run_mark_macos --test box_process_cleanup
+        os: [macos-15, xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
