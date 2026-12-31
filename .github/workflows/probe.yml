@@ -1,0 +1,41 @@
+name: "Probe: two branches on macOS 15 and 27"
+on: push
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: "${{ matrix.pr.number }} on ${{ matrix.os }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        pr:
+          - number: 1045
+            sha: 76ed18b52488de092fe373a1ec025d8cc029dc51
+            unit: --lib run_mark
+            tests: --test run_mark_macos --test box_process_cleanup
+          - number: 1044
+            sha: e691854edf996e70a64a6c40df492aa06d5a0a42
+            unit: --lib own_ports
+            tests: --test macos_own_ports --test box_process_cleanup
+        os: [macos-15, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: "-C debuginfo=0"
+      # what users get: without native-filesystem-policy
+      SELECT: -p strands-box -p strands-box-containment --features strands-box/test-support,strands-box-containment/test-support
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.pr.sha }}
+          persist-credentials: false
+      - name: The machine
+        run: sw_vers; uname -mr; xcodebuild -version || true; rustc --version; git log -1 --format=%H
+      - run: cargo fetch --locked
+      - name: Build the programs that the tests start
+        run: cargo build --locked $SELECT --bins
+      - name: Unit tests
+        run: cargo test --locked $SELECT ${{ matrix.pr.unit }} -- --show-output
+      - name: Tests with real processes and boxes
+        if: ${{ !cancelled() }}
+        run: cargo test --locked $SELECT --no-fail-fast ${{ matrix.pr.tests }} -- --show-output
